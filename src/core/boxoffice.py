@@ -356,6 +356,8 @@ class BoxOfficeService:
     USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"
     MAX_FETCH_ATTEMPTS = 3
     RETRY_BACKOFF_SECONDS = (2, 4)
+    RETRYABLE_STATUS_CODES = frozenset({429, 500, 502, 503, 504})
+    MAX_RETRY_AFTER_SECONDS = 30
 
     # Column headers of the Box Office Mojo weekend chart. The live layout is
     # Rank | LW | Release | Gross | %± LW | Theaters | Change | Average |
@@ -797,9 +799,24 @@ class BoxOfficeService:
             f"in the requested ISO week {year}W{week:02d}"
         )
 
+    @classmethod
+    def _retry_delay(
+        cls, attempt: int, response: Optional[httpx.Response] = None
+    ) -> int:
+        """Compute backoff delay in seconds, honoring a numeric Retry-After header."""
+        delay = cls.RETRY_BACKOFF_SECONDS[attempt - 1]
+        if response is not None:
+            headers = getattr(response, "headers", None)
+            retry_after = headers.get("Retry-After") if headers else None
+            if isinstance(retry_after, str) and retry_after.strip().isdigit():
+                delay = min(
+                    max(delay, int(retry_after.strip())), cls.MAX_RETRY_AFTER_SECONDS
+                )
+        return delay
+
     def _fetch_chart_html(self, url: str) -> str:
         """
-        GET a weekend chart page, retrying transport failures with backoff.
+        GET a weekend chart page, retrying transport and transient HTTP errors.
 
         Args:
             url: Weekend chart URL
@@ -814,7 +831,6 @@ class BoxOfficeService:
         for attempt in range(1, self.MAX_FETCH_ATTEMPTS + 1):
             try:
                 response = self.client.get(url)
-                break
             except (httpx.TimeoutException, httpx.TransportError) as e:
                 if attempt >= self.MAX_FETCH_ATTEMPTS:
                     logger.error(f"Failed to fetch box office data: {e}")
@@ -827,7 +843,22 @@ class BoxOfficeService:
                     f"Box office fetch attempt {attempt}/{self.MAX_FETCH_ATTEMPTS} "
                     f"failed ({e}), retrying"
                 )
-                time.sleep(self.RETRY_BACKOFF_SECONDS[attempt - 1])
+                time.sleep(self._retry_delay(attempt))
+                continue
+
+            if (
+                response.status_code in self.RETRYABLE_STATUS_CODES
+                and attempt < self.MAX_FETCH_ATTEMPTS
+            ):
+                delay = self._retry_delay(attempt, response)
+                logger.warning(
+                    f"Box office fetch attempt {attempt}/{self.MAX_FETCH_ATTEMPTS} "
+                    f"returned HTTP {response.status_code} for {url}, "
+                    f"retrying in {delay}s"
+                )
+                time.sleep(delay)
+                continue
+            break
 
         try:
             response.raise_for_status()

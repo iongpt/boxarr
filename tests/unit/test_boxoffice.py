@@ -771,3 +771,101 @@ class TestBoxOfficeTimeoutAndRetries:
         assert "boxoffice_timeout" in str(exc_info.value)
         assert mock_client.get.call_count == 3
         assert mock_sleep.call_count == 2
+
+    @patch("src.core.boxoffice.time.sleep")
+    def test_transient_503_then_success(self, mock_sleep):
+        """A transient HTTP 503 from Box Office Mojo should be retried."""
+        unavailable = Mock()
+        unavailable.status_code = 503
+        unavailable.headers = {}
+
+        success = Mock()
+        success.status_code = 200
+        success.text = self.SUCCESS_HTML
+        success.raise_for_status = Mock()
+
+        mock_client = MagicMock()
+        mock_client.get.side_effect = [unavailable, success]
+
+        service = BoxOfficeService(http_client=mock_client)
+        movies = service.fetch_weekend_box_office(2024, 48)
+
+        assert len(movies) == 1
+        assert movies[0].title == "Test Movie"
+        assert mock_client.get.call_count == 2
+        mock_sleep.assert_called_once_with(2)
+
+    @patch("src.core.boxoffice.time.sleep")
+    def test_retry_after_header_honored_and_capped(self, mock_sleep):
+        """Numeric Retry-After headers should be honored up to MAX_RETRY_AFTER_SECONDS."""
+        rate_limited = Mock()
+        rate_limited.status_code = 429
+        rate_limited.headers = {"Retry-After": "10"}
+
+        unavailable = Mock()
+        unavailable.status_code = 503
+        unavailable.headers = {"Retry-After": "120"}
+
+        success = Mock()
+        success.status_code = 200
+        success.text = self.SUCCESS_HTML
+        success.raise_for_status = Mock()
+
+        mock_client = MagicMock()
+        mock_client.get.side_effect = [rate_limited, unavailable, success]
+
+        service = BoxOfficeService(http_client=mock_client)
+        movies = service.fetch_weekend_box_office(2024, 48)
+
+        assert len(movies) == 1
+        assert mock_client.get.call_count == 3
+        assert [c.args[0] for c in mock_sleep.call_args_list] == [
+            10,
+            BoxOfficeService.MAX_RETRY_AFTER_SECONDS,
+        ]
+
+    @patch("src.core.boxoffice.time.sleep")
+    def test_three_consecutive_503_raise(self, mock_sleep):
+        """Persistent HTTP 503 responses should exhaust retries and raise BoxOfficeError."""
+        unavailable = Mock()
+        unavailable.status_code = 503
+        unavailable.headers = {}
+        unavailable.raise_for_status.side_effect = httpx.HTTPStatusError(
+            "503 Service Temporarily Unavailable",
+            request=Mock(),
+            response=unavailable,
+        )
+
+        mock_client = MagicMock()
+        mock_client.get.return_value = unavailable
+
+        service = BoxOfficeService(http_client=mock_client)
+
+        with pytest.raises(BoxOfficeError):
+            service.fetch_weekend_box_office(2024, 48)
+
+        assert mock_client.get.call_count == 3
+        assert [c.args[0] for c in mock_sleep.call_args_list] == [2, 4]
+
+    @patch("src.core.boxoffice.time.sleep")
+    def test_non_retryable_404_not_retried(self, mock_sleep):
+        """Client errors such as HTTP 404 should fail immediately without retrying."""
+        not_found = Mock()
+        not_found.status_code = 404
+        not_found.headers = {}
+        not_found.raise_for_status.side_effect = httpx.HTTPStatusError(
+            "404 Not Found",
+            request=Mock(),
+            response=not_found,
+        )
+
+        mock_client = MagicMock()
+        mock_client.get.return_value = not_found
+
+        service = BoxOfficeService(http_client=mock_client)
+
+        with pytest.raises(BoxOfficeError):
+            service.fetch_weekend_box_office(2024, 48)
+
+        assert mock_client.get.call_count == 1
+        mock_sleep.assert_not_called()
