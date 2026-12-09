@@ -265,6 +265,10 @@ def get_all_movies_with_optional_cache_bypass(
 class RadarrService:
     """Service for interacting with Radarr API."""
 
+    MAX_GET_ATTEMPTS = 3
+    RETRY_BACKOFF_SECONDS = (2, 4)
+    RETRYABLE_STATUS_CODES = frozenset({429, 502, 503, 504})
+
     def __init__(
         self,
         url: Optional[str] = None,
@@ -313,6 +317,31 @@ class RadarrService:
         if self.client:
             self.client.close()
 
+    def _send_with_retry(self, method: str, endpoint: str, **kwargs) -> httpx.Response:
+        """Send an HTTP request, retrying transient upstream errors on GETs."""
+        max_attempts = self.MAX_GET_ATTEMPTS if method.upper() == "GET" else 1
+        response = None
+        for attempt in range(1, max_attempts + 1):
+            response = self.client.request(method, endpoint, **kwargs)
+            if (
+                response.status_code in self.RETRYABLE_STATUS_CODES
+                and attempt < max_attempts
+            ):
+                delay = self.RETRY_BACKOFF_SECONDS[attempt - 1]
+                logger.warning(
+                    "Radarr %s %s returned HTTP %s (attempt %d/%d), retrying in %ds",
+                    method,
+                    endpoint,
+                    response.status_code,
+                    attempt,
+                    max_attempts,
+                    delay,
+                )
+                time.sleep(delay)
+                continue
+            break
+        return response
+
     def _make_request(self, method: str, endpoint: str, **kwargs) -> httpx.Response:
         """
         Make HTTP request to Radarr API.
@@ -329,7 +358,7 @@ class RadarrService:
             RadarrError: On API errors
         """
         try:
-            response = self.client.request(method, endpoint, **kwargs)
+            response = self._send_with_retry(method, endpoint, **kwargs)
 
             if response.status_code == 401:
                 raise RadarrAuthenticationError("Invalid API key")
