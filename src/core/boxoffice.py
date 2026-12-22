@@ -176,8 +176,8 @@ _WEEKEND_RANGE_RE = re.compile(
 # available.</p>, under the usual title and date range.
 _NO_DATA_TEXT = re.compile(r"no\s+data\s+available", re.IGNORECASE)
 
-# The heading over the US & Canada chart: "Domestic 2026 Weekend 44". Every
-# other market's names the market: "French 2026 Weekend 44", "British ...".
+# How Mojo names the US & Canada chart: "Domestic 2026 Weekend 44". Every
+# other market's chart names the market: "French 2026 Weekend 44", "British ...".
 _DOMESTIC_HEADING = re.compile(r"domestic\b", re.IGNORECASE)
 
 # Area codes people use for a market Mojo files under another code.
@@ -224,18 +224,28 @@ def shows_domestic_chart(html: str) -> bool:
     Mojo serves the domestic chart for an area code it does not know, so a
     non-domestic region whose page passes this check does not exist on Mojo.
 
+    The market is in the page title ("Domestic 2026 Weekend 50 - Box Office
+    Mojo"). Until late 2026 it was in the page heading too; since then the
+    heading reads "2026 Weekend 50" for every market. Both are read, so either
+    layout is recognized.
+
     Args:
         html: Weekend chart HTML
 
     Returns:
-        True when the page heading (<h1 class="mojo-gutter">) starts with
-        "Domestic"; False for every other market and for a page without one
+        True when the page title or the page heading (<h1 class="mojo-gutter">)
+        starts with "Domestic"; False for every other market and for a page
+        that names none
     """
-    soup = BeautifulSoup(html or "", "html.parser", parse_only=SoupStrainer("h1"))
-    heading = soup.find("h1", class_="mojo-gutter")
-    if heading is None:
-        return False
-    return bool(_DOMESTIC_HEADING.match(heading.get_text(" ", strip=True)))
+    soup = BeautifulSoup(
+        html or "", "html.parser", parse_only=SoupStrainer(["title", "h1"])
+    )
+    names = [soup.find("title"), soup.find("h1", class_="mojo-gutter")]
+    return any(
+        _DOMESTIC_HEADING.match(name.get_text(" ", strip=True))
+        for name in names
+        if name is not None
+    )
 
 
 def area_code_hint(region: str) -> Optional[str]:
