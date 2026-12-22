@@ -18,7 +18,7 @@ Boxarr monitors weekly box office charts and seamlessly integrates with Radarr t
 
 ## 🎯 Why Boxarr?
 
-- **Stay Current** - Never miss trending movies that everyone's talking about
+- **Stay Current** - The films people are watching now, in cinemas and, if you want, on streaming services
 - **Save Time** - No more manually searching for and adding popular films  
 - **Smart Automation** - Automatically add movies based on your preferences
 - **Family Friendly** - Keep your media server stocked with what people actually want to watch
@@ -38,11 +38,11 @@ While Radarr lists are useful, Boxarr offers unique advantages:
 
 - **Box Office = Mainstream Appeal**: Tracks movies with proven commercial success, ensuring broad appeal
 - **Unbiased Selection**: Based on actual revenue data, not curator preferences or ratings
-- **Weekly Updates**: Fresh data every week, not dependent on list maintainer updates  
-- **Duplicate Prevention**: Uses Radarr API to check existing movies before adding
+- **Weekly Updates**: Read from the published charts themselves every week, not from a list someone keeps by hand
+- **You See Why**: Every film is shown with the chart, the place and the number that put it there
 - **Historical Tracking**: Build a library of movies that were culturally significant at release
 
-Boxarr ensures your library includes the mainstream movies that dominated theaters - the films people are most likely to want to watch.
+Boxarr adds films from published charts: box office first and, if you turn it on, what streaming services report as most watched.
 
 ## 📚 Documentation
 
@@ -51,10 +51,11 @@ Boxarr ensures your library includes the mainstream movies that dominated theate
 ## ✨ Key Features
 
 - **📊 [Weekly Box Office Tracking](https://github.com/iongpt/boxarr/wiki/Box-Office-Tracking)** - Automatically fetches the weekend's top movies from Box Office Mojo, for up to 5 regions at once
+- **📺 [Streaming Hits](#streaming-hits)** - Optionally also lists new films from the weekly charts of Netflix, Prime Video, Apple TV and Nielsen
 - **🔄 [Radarr Integration](https://github.com/iongpt/boxarr/wiki/Configuration-Guide#radarr-connection)** - Seamlessly checks and adds movies to your library
 - **🗂️ [Genre‑Based Root Folders](https://github.com/iongpt/boxarr/wiki/Genre-Based-Root-Folders)** - Organize movies into folders by genre
 - **⚡ [Auto-Add Movies](https://github.com/iongpt/boxarr/wiki/Configuration-Guide#automation-settings)** - Automatically add trending movies with smart filters
-- **🔍 [Advanced Custom Filtering](https://github.com/iongpt/boxarr/wiki/Configuration-Guide#filter-settings)** - Fine-tune selections with genre, rating, and release year filters
+- **🔍 [Advanced Custom Filtering](https://github.com/iongpt/boxarr/wiki/Configuration-Guide#filter-settings)** - Fine-tune selections with genre, language and age rating filters, a minimum gross, and an option to skip re-releases
 - **📅 [Scheduled Updates](https://github.com/iongpt/boxarr/wiki/Configuration-Guide#automation-settings)** - Runs weekly on your preferred schedule
 - **🎨 [Beautiful Web UI](https://github.com/iongpt/boxarr/wiki/Home#-visual-tour)** - Clean, responsive interface for all devices
 - **🚀 [Easy Setup](https://github.com/iongpt/boxarr/wiki/Initial-Setup)** - Simple web-based configuration wizard
@@ -63,7 +64,7 @@ Boxarr ensures your library includes the mainstream movies that dominated theate
 
 - **Radarr** v3.0+ (required)
 - **Docker** (recommended) or Python 3.10+
-- Network access to Box Office Mojo
+- Network access to Box Office Mojo, and to the streaming charts if you turn them on
 
 ## 🚀 Quick Start
 
@@ -160,6 +161,32 @@ With several regions:
 
 While `BOXARR_FEATURES_BOX_OFFICE_REGION` is set, it overrides `local.yaml` and the setup page shows the region picker locked.
 
+### Streaming Hits
+
+A film that goes straight to a streaming service never has a box office chart. Tick **Include streaming hits** in Settings, and Boxarr also lists new films from these charts. It is off by default.
+
+```yaml
+environment:
+  - BOXARR_FEATURES_STREAMING_HITS=true
+```
+
+In `local.yaml` the same setting is `boxarr.features.streaming_hits`.
+
+| Chart | What is listed | Number shown |
+|-------|----------------|--------------|
+| Netflix, worldwide Top 10 | Films with at least 10 million views that week | Views |
+| Prime Video, worldwide Top 10 of its own films | Films in the top 5 | None published |
+| Apple TV, US Top 10 | Films in the top 5 | None published |
+| Nielsen, US Top 10 of streamed films | Films on services other than Netflix | Minutes watched |
+
+- **Only new films**: released digitally in the 90 days before the list ends. Radarr says which film a title is; when that is not certain, the film is left out.
+- **Cinema first**: films from the box office charts keep their places, and films found only on a streaming chart follow. The weekly page has one **Streaming** tab for them.
+- **Auto-add** treats them like box office films, after them and within the same `auto_add_limit`. The minimum gross does not apply, because these charts have no gross.
+- **Covered through Nielsen only**: HBO Max, Disney+, Hulu, Paramount+ (which now holds Showtime's films) and Peacock. Nielsen counts viewing in the US and publishes at least 11 days late, so a film shows up only once it is among the most watched there.
+- **Not covered**: services that publish no chart and rarely reach Nielsen's, such as Shudder, Tubi, Mubi and Starz.
+- **Past weeks**: only Netflix publishes older lists, and the scheduled update fills in one that Boxarr missed in the last four weeks. For the other charts, a past week keeps what was stored at the time.
+- If a chart cannot be read, the rest of the week is still saved, films stored earlier stay, and the weekly page says so.
+
 ### API Access
 
 Boxarr provides a REST API for integration and automation.
@@ -201,11 +228,12 @@ GNU General Public License v3.0 - see [LICENSE](LICENSE) for details.
 
 - [Radarr](https://radarr.video/) for the excellent movie management platform
 - [Box Office Mojo](https://www.boxofficemojo.com/) for box office data
+- [Netflix](https://www.netflix.com/tudum/top10), [Prime Video](https://www.aboutamazon.com/), [Apple TV](https://tv.apple.com/) and [Nielsen](https://www.nielsen.com/data-center/top-ten/) for their published streaming charts
 - The self-hosting community for inspiration and feedback
 
 ## Disclaimer
 
-This project is not affiliated with Box Office Mojo, IMDb, or Radarr. It's an independent tool created for personal media management.
+This project is not affiliated with Box Office Mojo, IMDb, Radarr, Netflix, Amazon, Apple, Nielsen, or any streaming service. It's an independent tool created for personal media management.
 
 ---
 
