@@ -19,7 +19,7 @@ from ..region_charts import (
 )
 from . import netflix
 from .base import Chart, Entry, Get, Source, digital_release, identify
-from .download import http_get
+from .download import forget, recent_get
 
 logger = get_logger(__name__)
 
@@ -146,8 +146,8 @@ class StreamingLists:
         get: Optional[Callable[[str], str]] = None,
     ):
         self.sources = tuple(SOURCES if sources is None else sources)
-        self._today = today
-        self._pages = _Pages(get or http_get)
+        self.today = today
+        self._pages = _Pages(get or recent_get)
         self._lookup = _Lookup(radarr_service)
 
     def read(self, year: int, week: int, *, latest: bool) -> List[RegionFetch]:
@@ -172,10 +172,36 @@ class StreamingLists:
             if latest or source.has_history
         ]
 
+    def read_ended(self, source: Source, end: date) -> RegionFetch:
+        """Read a source's list that ends on one day, from its back issues.
+
+        Returns:
+            As one entry of :meth:`read`; no_data when it only has older ones
+        """
+        fetch = self._fetch(source, end)
+        if fetch.status == STATUS_OK and fetch.weekend_end != end.isoformat():
+            fetch.status = STATUS_NO_DATA
+        return fetch
+
+    def _read_chart(self, source: Source, sunday: date) -> Optional[Chart]:
+        asked: List[str] = []
+
+        def get(url: str) -> str:
+            asked.append(url)
+            return self._pages(url)
+
+        try:
+            return source.read(get, sunday, self.today)
+        except Exception:
+            # The next run must not be given the same bad page.
+            for url in asked:
+                forget(url)
+            raise
+
     def _fetch(self, source: Source, sunday: date) -> RegionFetch:
         fetch = RegionFetch(region=source.code, status=STATUS_ERROR, name=source.name)
         try:
-            chart = source.read(self._pages, sunday, self._today)
+            chart = self._read_chart(source, sunday)
             if chart is not None:
                 fetch.weekend_start = chart.start.isoformat() if chart.start else None
                 fetch.weekend_end = chart.end.isoformat()

@@ -65,6 +65,13 @@ DOMESTIC_REGION = "domestic"
 # A Box Office Mojo area code is two letters; "" is the domestic chart.
 _REGION_CODE = re.compile(r"[A-Z]{2}")
 
+# The codes the streaming lists have in a stored week, next to the regions'
+# area codes: Netflix, Prime Video, Apple TV, Nielsen's US streaming, Disney+.
+# None of them can be a box office region. Everything that checks a region
+# imports this module, so they are defined here; ask is_streaming() of
+# src.core.region_charts about a code.
+STREAMING_CODES = frozenset({"XN", "XP", "XA", "XU", "XD"})
+
 
 def parse_box_office_regions(value: Optional[str]) -> List[str]:
     """Split a stored box office region setting into Box Office Mojo area codes.
@@ -210,7 +217,9 @@ def _coerce_box_office_regions(
             continue
         # One token parses to exactly one code.
         code = parse_box_office_regions(token)[0]
-        if code and not _REGION_CODE.fullmatch(code):
+        if code in STREAMING_CODES:
+            rejected.append(f"{token.strip()!r} (reserved for a streaming list)")
+        elif code and not _REGION_CODE.fullmatch(code):
             rejected.append(repr(token.strip()))
         elif code not in codes:
             codes.append(code)
@@ -582,6 +591,13 @@ class Settings(BaseSettings):
             "order the user chose (e.g. 'NL' or 'domestic,DE'), at most "
             f"{MAX_BOX_OFFICE_REGIONS}. Empty or 'domestic' means US & Canada "
             "(no ?area parameter)."
+        ),
+    )
+    boxarr_features_streaming_hits: bool = Field(
+        default=False,
+        description=(
+            "Also list new films from the streaming services' own weekly film "
+            "lists, after the box office charts"
         ),
     )
     boxoffice_timeout: float = Field(

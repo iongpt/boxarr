@@ -11,7 +11,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
 from ...core.library_sync import WEEKLY_WRITE_LOCK
-from ...core.scheduler import BoxarrScheduler
+from ...core.scheduler import BoxarrScheduler, scheduler_timezone
 from ...utils.config import configured_box_office_regions, settings
 from ...utils.logger import get_logger
 from .weekly_regions import named_region_status
@@ -375,12 +375,17 @@ def _update_specific_week(  # noqa: C901
         from ...core.boxoffice import BoxOfficeService
         from ...core.matcher import MovieMatcher
         from ...core.radarr import RadarrService
+        from ...core.streaming import StreamingLists
         from ...core.week_builder import WeekBuildError, build_week
 
         # Regenerate uses the regions configured now.
         regions = configured_box_office_regions(settings)
         boxoffice_service = BoxOfficeService()
         radarr_service = RadarrService() if settings.radarr_api_key else None
+        streaming = None
+        if settings.boxarr_features_streaming_hits and radarr_service is not None:
+            today = datetime.now(scheduler_timezone()).date()
+            streaming = StreamingLists(radarr_service, today)
 
         try:
             build = build_week(
@@ -394,6 +399,7 @@ def _update_specific_week(  # noqa: C901
                 auto_add=bool(
                     radarr_service is not None and settings.boxarr_features_auto_add
                 ),
+                streaming=streaming,
             )
         except WeekBuildError as e:
             if e.empty:

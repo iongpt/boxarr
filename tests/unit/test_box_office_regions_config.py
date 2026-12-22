@@ -15,11 +15,12 @@ from unittest.mock import patch
 import pytest
 
 import src.core.boxoffice as boxoffice_module
-from src.core.boxoffice import BoxOfficeService
+from src.core.boxoffice import BoxOfficeService, normalize_region_code
 from src.core.exceptions import BoxOfficeError
 from src.core.languages import suggested_languages
 from src.utils.config import (
     MAX_BOX_OFFICE_REGIONS,
+    STREAMING_CODES,
     Settings,
     configured_box_office_regions,
     format_box_office_regions,
@@ -255,6 +256,39 @@ class TestValidate:
     def test_deeply_nested_brackets_are_rejected_not_raised(self):
         with pytest.raises(ValueError, match="two-letter"):
             validate_box_office_regions("[" * 100_000)
+
+
+class TestStreamingCodes:
+    """The streaming lists' five codes are no box office regions."""
+
+    CODES = ["XN", "XP", "XA", "XU", "XD"]
+
+    def test_there_are_five(self):
+        assert STREAMING_CODES == set(self.CODES)
+
+    @pytest.mark.parametrize("code", CODES)
+    def test_none_is_loaded(self, clean_env, tmp_path, caplog, code):
+        with caplog.at_level("WARNING"):
+            settings = _load_yaml(tmp_path, f"[domestic, {code}, DE]")
+        assert configured_box_office_regions(settings) == ["", "DE"]
+        assert f"'{code}' (reserved for a streaming list)" in caplog.text
+
+        clean_env.setenv(ENV, f"NL,{code.lower()}")
+        assert configured_box_office_regions(Settings()) == ["NL"]
+
+    @pytest.mark.parametrize("code", CODES)
+    def test_none_is_saved_or_fetched(self, code):
+        for value in (code, ["DE", code.lower()]):
+            with pytest.raises(ValueError, match="reserved for a streaming list"):
+                validate_box_office_regions(value)
+        with pytest.raises(BoxOfficeError, match="reserved for a streaming list"):
+            normalize_region_code(f" {code.lower()} ")
+
+    @pytest.mark.parametrize("code", ["XK", "XX", "XB", "NX"])
+    def test_every_other_code_is_as_before(self, code):
+        assert normalize_box_office_regions(code) == code
+        assert validate_box_office_regions([code]) == code
+        assert normalize_region_code(code) == code
 
 
 class TestEnvironment:

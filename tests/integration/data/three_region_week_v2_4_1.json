@@ -1,0 +1,249 @@
+{
+  "year": 2026,
+  "week": 50,
+  "friday": "2026-12-11T00:00:00",
+  "sunday": "2026-12-13T00:00:00",
+  "total_movies": 5,
+  "matched_movies": 4,
+  "quality_profiles": {
+    "1": "HD-1080p"
+  },
+  "ultra_hd_id": null,
+  "movies": [
+    {
+      "rank": 1,
+      "title": "The Odyssey",
+      "weekend_gross": 90000000.0,
+      "total_gross": 90000000.0,
+      "radarr_id": 11,
+      "radarr_title": "The Odyssey",
+      "status": "Pending",
+      "status_color": "#ed8936",
+      "status_icon": "\u23f3",
+      "quality_profile_id": null,
+      "quality_profile_name": "",
+      "has_file": false,
+      "can_upgrade_quality": false,
+      "poster": null,
+      "year": 2026,
+      "genres": null,
+      "overview": null,
+      "imdb_id": "tt1",
+      "tmdb_id": 101,
+      "original_language": null,
+      "region": "",
+      "regions": [
+        {
+          "code": "",
+          "title": "The Odyssey",
+          "rank": 1,
+          "weekend_gross": 90000000.0,
+          "total_gross": 90000000.0,
+          "weeks": null,
+          "theaters": null
+        },
+        {
+          "code": "DE",
+          "title": "The Odyssey (OV)",
+          "rank": 1,
+          "weekend_gross": 5000000.0,
+          "total_gross": 5000000.0,
+          "weeks": null,
+          "theaters": null
+        }
+      ],
+      "bom_imdb_id": "tt1"
+    },
+    {
+      "rank": 1,
+      "title": "Beast",
+      "weekend_gross": 600000.0,
+      "total_gross": 600000.0,
+      "radarr_id": 501,
+      "radarr_title": "Beast",
+      "status": "In Cinemas",
+      "status_color": "#f6ad55",
+      "status_icon": "\ud83c\udfac",
+      "quality_profile_id": null,
+      "quality_profile_name": "",
+      "has_file": false,
+      "can_upgrade_quality": false,
+      "poster": null,
+      "year": 2026,
+      "genres": null,
+      "overview": null,
+      "imdb_id": "tt3",
+      "tmdb_id": 103,
+      "original_language": null,
+      "region": "GB",
+      "regions": [
+        {
+          "code": "",
+          "title": "Beast",
+          "rank": 3,
+          "weekend_gross": 400000.0,
+          "total_gross": 400000.0,
+          "weeks": null,
+          "theaters": null
+        },
+        {
+          "code": "GB",
+          "title": "Beast",
+          "rank": 1,
+          "weekend_gross": 600000.0,
+          "total_gross": 600000.0,
+          "weeks": null,
+          "theaters": null
+        }
+      ],
+      "bom_imdb_id": "tt3"
+    },
+    {
+      "rank": 2,
+      "title": "Moana",
+      "weekend_gross": 10000000.0,
+      "total_gross": 10000000.0,
+      "radarr_id": 502,
+      "radarr_title": "Moana",
+      "status": "In Cinemas",
+      "status_color": "#f6ad55",
+      "status_icon": "\ud83c\udfac",
+      "quality_profile_id": null,
+      "quality_profile_name": "",
+      "has_file": false,
+      "can_upgrade_quality": false,
+      "poster": null,
+      "year": 2026,
+      "genres": null,
+      "overview": null,
+      "imdb_id": "tt2",
+      "tmdb_id": 102,
+      "original_language": null,
+      "region": "",
+      "regions": [
+        {
+          "code": "",
+          "title": "Moana",
+          "rank": 2,
+          "weekend_gross": 10000000.0,
+          "total_gross": 10000000.0,
+          "weeks": null,
+          "theaters": null
+        },
+        {
+          "code": "DE",
+          "title": "Vaiana",
+          "rank": 2,
+          "weekend_gross": 4000000.0,
+          "total_gross": 4000000.0,
+          "weeks": null,
+          "theaters": null
+        }
+      ],
+      "bom_imdb_id": null
+    },
+    {
+      "rank": 2,
+      "title": "Wicker",
+      "weekend_gross": 100000.0,
+      "total_gross": 100000.0,
+      "radarr_id": null,
+      "radarr_title": null,
+      "status": "Not in Radarr",
+      "status_color": "#718096",
+      "status_icon": "\u2795",
+      "quality_profile_id": null,
+      "quality_profile_name": null,
+      "has_file": false,
+      "can_upgrade_quality": false,
+      "poster": null,
+      "year": 2026,
+      "genres": null,
+      "overview": null,
+      "imdb_id": "tt5",
+      "tmdb_id": 105,
+      "original_language": null,
+      "region": "GB",
+      "regions": [
+        {
+          "code": "GB",
+          "title": "Wicker",
+          "rank": 2,
+          "weekend_gross": 100000.0,
+          "total_gross": 100000.0,
+          "weeks": null,
+          "theaters": null
+        }
+      ],
+      "bom_imdb_id": null
+    },
+    {
+      "rank": 3,
+      "title": "Heimat",
+      "weekend_gross": 3000000.0,
+      "total_gross": 3000000.0,
+      "radarr_id": 503,
+      "radarr_title": "Heimat",
+      "status": "In Cinemas",
+      "status_color": "#f6ad55",
+      "status_icon": "\ud83c\udfac",
+      "quality_profile_id": null,
+      "quality_profile_name": "",
+      "has_file": false,
+      "can_upgrade_quality": false,
+      "poster": null,
+      "year": 2026,
+      "genres": null,
+      "overview": null,
+      "imdb_id": "tt4",
+      "tmdb_id": 104,
+      "original_language": null,
+      "region": "DE",
+      "regions": [
+        {
+          "code": "DE",
+          "title": "Heimat",
+          "rank": 3,
+          "weekend_gross": 3000000.0,
+          "total_gross": 3000000.0,
+          "weeks": null,
+          "theaters": null
+        }
+      ],
+      "bom_imdb_id": "tt4"
+    }
+  ],
+  "data_version": 2,
+  "regions": [
+    "",
+    "DE",
+    "GB"
+  ],
+  "region_status": [
+    {
+      "region": "",
+      "status": "ok",
+      "bom_week": "2026W50",
+      "weekend_start": "2026-12-11",
+      "weekend_end": "2026-12-13",
+      "movies": 3
+    },
+    {
+      "region": "DE",
+      "status": "ok",
+      "bom_week": "2026W50",
+      "weekend_start": "2026-12-10",
+      "weekend_end": "2026-12-13",
+      "movies": 3
+    },
+    {
+      "region": "GB",
+      "status": "stale",
+      "bom_week": "2026W50",
+      "weekend_start": "2026-12-11",
+      "weekend_end": "2026-12-13",
+      "movies": 2,
+      "error": "HTTP 503"
+    }
+  ]
+}

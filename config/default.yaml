@@ -62,6 +62,14 @@ boxarr:
     # from EACH region's chart; auto_add_limit is at most X movies added per
     # run, across all your regions.
     box_office_region: ""
+
+    # Also list new films from the streaming services' own weekly film lists,
+    # after the box office charts. With auto_add on they are added like box
+    # office films, within the same auto_add_limit, but the minimum gross does
+    # not apply to them. Needs a Radarr connection: Radarr says which films
+    # the lists name. The environment variable is
+    # BOXARR_FEATURES_STREAMING_HITS.
+    streaming_hits: false
   
   # UI configuration
   ui:

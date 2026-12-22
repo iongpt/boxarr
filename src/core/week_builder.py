@@ -19,14 +19,21 @@ Failure handling, per region status (ok, no_data, error):
 - stored legacy file (no ``regions``): replaced only when no region failed
   (ok and no_data count as complete); otherwise it is kept and the result
   says the week was not written.
+
+With streaming hits on, the streaming services' lists follow the regions as
+charts of the week. They never decide whether it is written: they are read only
+once a region came through. A list that failed is rebuilt from the stored week
+like a region, and a stored list also outlives a build that has nothing better
+(:func:`_with_stored`).
 """
 
 import json
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
+from datetime import date, datetime
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Sequence
 
-from ..utils.config import MAX_BOX_OFFICE_REGIONS
+from ..utils.config import MAX_BOX_OFFICE_REGIONS, settings
 from ..utils.logger import get_logger
 from .auto_add import auto_add_missing_movies
 from .boxoffice import region_label
@@ -42,9 +49,13 @@ from .region_charts import (
     RegionFetch,
     collapse_match_results,
     fetch_region_charts,
+    is_streaming,
     merge_region_charts,
+    name_as_stored,
     stored_region_fetch,
+    stored_streaming_lists,
 )
+from .streaming import StreamingLists
 
 logger = get_logger(__name__)
 
@@ -55,7 +66,7 @@ def _region_status(fetches: Sequence[RegionFetch]) -> List[Dict[str, Any]]:
 
 def _errors(fetches: Sequence[RegionFetch]) -> List[str]:
     return [
-        f"{region_label(fetch.region)}: {fetch.error}"
+        f"{fetch.label}: {fetch.error}"
         for fetch in fetches
         if fetch.failed and fetch.error
     ]
@@ -69,23 +80,28 @@ def describe_failed_regions(fetches: Sequence[RegionFetch]) -> str:
     """
     parts = []
     for fetch in fetches:
-        if fetch.status == STATUS_STALE and fetch.movies:
-            parts.append(f"{region_label(fetch.region)} failed (kept its last chart)")
+        if not fetch.failed:
+            continue
+        # A list that was read can hold no new film; it was a chart all the same.
+        if fetch.status == STATUS_STALE and (fetch.movies or fetch.listed):
+            parts.append(f"{fetch.label} failed (kept its last chart)")
         elif fetch.status == STATUS_STALE:
-            parts.append(
-                f"{region_label(fetch.region)} failed (no data at its last fetch)"
-            )
-        elif fetch.status == STATUS_ERROR:
-            parts.append(f"{region_label(fetch.region)} failed")
+            parts.append(f"{fetch.label} failed (no data at its last fetch)")
+        else:
+            parts.append(f"{fetch.label} failed")
     return ", ".join(parts)
 
 
 def describe_regions_without_data(fetches: Sequence[RegionFetch]) -> str:
-    """Name the regions Mojo had no chart for, e.g. 'DE: no data'."""
+    """Name the regions Mojo had no chart for, e.g. 'DE: no data'.
+
+    A streaming service without a new list is not named: some skip weeks, or
+    publish late, and nothing is missing then.
+    """
     return ", ".join(
-        f"{region_label(fetch.region)}: no data"
+        f"{fetch.label}: no data"
         for fetch in fetches
-        if fetch.status == STATUS_NO_DATA
+        if fetch.status == STATUS_NO_DATA and not is_streaming(fetch.region)
     )
 
 
@@ -191,7 +207,7 @@ def _no_region_error(
     return error
 
 
-def _read_stored(path: Path) -> Optional[Dict[str, Any]]:
+def read_stored_week(path: Path) -> Optional[Dict[str, Any]]:
     """Read a stored week; None when there is none or it cannot be read."""
     if not path.exists():
         return None
@@ -202,6 +218,69 @@ def _read_stored(path: Path) -> Optional[Dict[str, Any]]:
         logger.warning(f"Could not read the stored week {path.name}: {e}")
         return None
     return data if isinstance(data, dict) else None
+
+
+def _is_worse(fetch: RegionFetch, stored: RegionFetch) -> bool:
+    """Whether a list just read has less to show than the one stored."""
+    if stored.status != STATUS_OK and not (
+        stored.status == STATUS_STALE and stored.listed
+    ):
+        return False
+    if fetch.status == STATUS_NO_DATA:
+        return True
+    return (fetch.weekend_end or "") < (stored.weekend_end or "")
+
+
+def _with_stored(
+    read: Sequence[RegionFetch], codes: Sequence[str], stored: Dict[str, Any]
+) -> List[RegionFetch]:
+    """Complete the streaming lists just read with those the week holds.
+
+    - a list that failed is replaced by its stored rows, marked stale;
+    - a list that was not read (a source without back issues in an older
+      week, or no Radarr to name the films) stays as it was stored;
+    - a stored list stays when the source now has only an older one, or none;
+    - a place Radarr could not look up this time keeps the film it had.
+
+    Args:
+        read: The lists read this run
+        codes: The sources' codes in page order
+        stored: The stored week, or {}
+
+    Returns:
+        The week's streaming lists, in page order
+    """
+    fresh = {fetch.region: fetch for fetch in read}
+    kept = stored_streaming_lists(stored)
+    fetches: List[RegionFetch] = []
+    for code in [*codes, *(code for code in kept if code not in codes)]:
+        fetch, old = fresh.get(code), kept.get(code)
+        if fetch is None:
+            fetch = old
+        elif fetch.status == STATUS_ERROR:
+            fetch = stored_region_fetch(stored, fetch)
+        elif old is not None and _is_worse(fetch, old):
+            logger.info(
+                f"Kept the stored {fetch.label} list to {old.weekend_end}: "
+                f"the one read now is {fetch.weekend_end or 'missing'}"
+            )
+            # The source answered, so nothing is stale about it.
+            fetch = replace(
+                old, status=STATUS_OK, carried_from=None, failed_at=None, unread=False
+            )
+        elif old is not None:
+            name_as_stored(fetch, old)
+        if fetch is not None:
+            fetches.append(fetch)
+    return fetches
+
+
+def _is_last_finished_week(
+    year: int, week: int, today: date, boxoffice_service: Any
+) -> bool:
+    now = datetime.combine(today, datetime.min.time())
+    _, _, last_year, last_week = boxoffice_service.get_weekend_dates(now)
+    return (year, week) == (last_year, last_week)
 
 
 def build_week(  # noqa: C901
@@ -215,6 +294,7 @@ def build_week(  # noqa: C901
     matcher: Optional[MovieMatcher] = None,
     auto_add: bool = False,
     sleep: Optional[Callable[[float], None]] = None,
+    streaming: Optional[StreamingLists] = None,
 ) -> WeekBuildResult:
     """Fetch, merge, match, optionally auto-add and store one ISO week.
 
@@ -229,6 +309,9 @@ def build_week(  # noqa: C901
         matcher: Matcher to use; a new one by default
         auto_add: Whether to add unmatched films to Radarr
         sleep: Replaces the pause between regions (tests)
+        streaming: The run's streaming lists; None builds the week without
+            them. They are read once a box office chart came through. Without
+            Radarr none is read, and those stored for the week are kept
 
     Returns:
         The build's result. ``written`` is False only when a stored legacy
@@ -245,8 +328,15 @@ def build_week(  # noqa: C901
         raise _no_region_error(year, week, fetches)
 
     generator = WeeklyDataGenerator(radarr_service)
-    if any(fetch.status == STATUS_ERROR for fetch in fetches):
-        stored = _read_stored(generator.weekly_data_path(year, week))
+    # Without Radarr, callers have no lists to pass even with the setting on.
+    with_lists = streaming is not None or (
+        radarr_service is None and settings.boxarr_features_streaming_hits
+    )
+    region_failed = any(fetch.status == STATUS_ERROR for fetch in fetches)
+    stored: Optional[Dict[str, Any]] = None
+    if region_failed or with_lists:
+        stored = read_stored_week(generator.weekly_data_path(year, week))
+    if region_failed:
         if stored is not None and "regions" not in stored:
             notes = _region_notes(fetches)
             message = f"Kept the existing data for {year}W{week:02d}; {notes}"
@@ -269,13 +359,30 @@ def build_week(  # noqa: C901
                 for fetch in fetches
             ]
 
+    radarr_movies: List[Any] = []
+    if radarr_service is not None:
+        # Before the lists: a Radarr that does not answer fails the build here,
+        # not after every title search has waited for it too.
+        radarr_movies = get_all_movies_with_optional_cache_bypass(radarr_service, True)
+
+    if with_lists:
+        read: List[RegionFetch] = []
+        codes: List[str] = []
+        if streaming is not None and radarr_service is not None:
+            latest = _is_last_finished_week(
+                year, week, streaming.today, boxoffice_service
+            )
+            read = streaming.read(year, week, latest=latest)
+            codes = [source.code for source in streaming.sources]
+        lists = _with_stored(read, codes, stored or {})
+        fetches = fetches + lists
+        regions = regions + [fetch.region for fetch in lists]
+
     merged = merge_region_charts(fetches, regions)
 
-    radarr_movies: List[Any] = []
     added_movies: List[str] = []
     if radarr_service is not None:
         matcher = matcher or MovieMatcher()
-        radarr_movies = get_all_movies_with_optional_cache_bypass(radarr_service, True)
         match_results = collapse_match_results(
             matcher.match_batch(merged, radarr_movies), regions
         )
