@@ -100,6 +100,30 @@ def test_a_successful_run_still_reads_matched_counts():
     assert row["title"] == ""
 
 
+def test_a_partial_run_names_the_region_list_or_radarr_that_failed():
+    def failed(code, **extra):
+        return {"region": code, "status": "error", "name": code, **extra}
+
+    ok = {"region": "", "status": "ok", "name": "US & Canada"}
+    lists, radarr = _rows(
+        {
+            **SUCCESS,
+            "partial": True,
+            "region_status": [ok, failed("DE"), failed("Netflix", listed=0)],
+        },
+        {
+            **SUCCESS,
+            "partial": True,
+            "region_status": [ok, failed("Netflix", listed=9, failed_at="radarr")],
+        },
+    )
+
+    assert _visible(lists["text"]).endswith(" (7/10 matched, DE, Netflix failed)")
+    assert _visible(radarr["text"]).endswith(
+        " (7/10 matched, Radarr could not look up the streaming films)"
+    )
+
+
 def test_the_tooltip_goes_when_a_later_run_succeeds():
     failed, success = _rows(FAILED, SUCCESS)
 

@@ -5,7 +5,7 @@ import json
 import math
 from datetime import date, datetime
 from pathlib import Path
-from typing import Dict, List, Optional, Tuple, Union
+from typing import Dict, List, Optional, Sequence, Tuple, Union
 
 from fastapi import APIRouter, HTTPException, Request, Response
 from fastapi.responses import HTMLResponse, RedirectResponse
@@ -22,6 +22,8 @@ from ...core.languages import (
     suggested_languages,
 )
 from ...core.models import MovieStatus
+from ...core.region_charts import chart_order, is_streaming, region_order
+from ...core.streaming import SOURCES, Source
 from ...utils.config import (
     DOMESTIC_REGION,
     MAX_BOX_OFFICE_REGIONS,
@@ -30,13 +32,17 @@ from ...utils.config import (
     configured_box_office_regions,
     format_min_gross,
     settings,
+    streaming_hits_set_by_env,
 )
 from ...utils.logger import get_logger
 from ..auth.manage import banner_for, security_view
 from ..auth.runtime import AuthRuntime
 from .weekly_regions import (
+    best_list_audience,
     build_region_view,
+    join_names,
     lead_region_tag,
+    lists_read_again,
     region_movies,
     region_name,
     stored_gross,
@@ -175,6 +181,20 @@ async def settings_redirect(request: Request):
 # Shown for a film whose stored rank is missing, as before.
 _NO_BEST_RANK = 999
 
+# Orders the streaming lists a film was on in different weeks. Every box
+# office region gets the same position, so between cinema weeks only the rank
+# counts.
+_LIST_ORDER = region_order([source.code for source in SOURCES])
+
+
+def _is_list_film(movie: dict) -> bool:
+    """Whether a stored film was only on streaming lists that week.
+
+    Its own region is its lead chart, and a cinema chart always leads.
+    """
+    region = movie.get("region")
+    return isinstance(region, str) and is_streaming(region)
+
 
 def _appearance_best_gross(movie: dict) -> Optional[float]:
     """A stored film's best weekend gross in one week, across its regions.
@@ -204,6 +224,11 @@ async def aggregate_all_movies() -> List[dict]:
     appearance is the gross the highest across its regions. A missing or
     broken rank counts as _NO_BEST_RANK and a missing or broken gross as 0,
     so neither breaks the comparison or the sort.
+
+    A week on a streaming list never replaces a week in cinemas as a film's
+    best: a place on the list says nothing about the box office. Films only
+    found on such lists follow all the others, newest week first, with their
+    list's own number as ``best_audience`` ("23.5M views") when it has one.
     """
     weekly_pages_dir = Path(settings.boxarr_data_directory) / "weekly_pages"
     if not weekly_pages_dir.exists():
@@ -237,6 +262,10 @@ async def aggregate_all_movies() -> List[dict]:
                 rank = stored_rank(movie.get("rank"))
                 if rank is None:
                     rank = _NO_BEST_RANK
+                on_list = _is_list_film(movie)
+                place = chart_order(
+                    rank, movie["region"] if on_list else "", _LIST_ORDER
+                )
                 entry = movies_by_key.get(key)
                 if entry is None:
                     # New movie entry
@@ -247,7 +276,7 @@ async def aggregate_all_movies() -> List[dict]:
                 else:
                     # Only a strictly better rank moves "best": on a tie the
                     # earlier week keeps it, as before multi-region.
-                    better = rank < entry["best_rank"]
+                    better = place < entry["best_place"]
 
                 # One week counts once, even if the film has two entries in it.
                 if week_str not in entry["weeks"]:
@@ -256,8 +285,13 @@ async def aggregate_all_movies() -> List[dict]:
                     # Rank and gross come from the same appearance: never a
                     # gross from another week, even a higher one.
                     entry["best_rank"] = rank
-                    gross = _appearance_best_gross(movie)
+                    entry["best_place"] = place
+                    entry["only_on_lists"] = on_list
+                    gross = None if on_list else _appearance_best_gross(movie)
                     entry["best_weekend_gross"] = 0 if gross is None else gross
+                    entry["best_audience"] = (
+                        best_list_audience(movie) if on_list else ""
+                    )
                     # The region of that rank, for its badge ("#2 FR"); None
                     # for a rank from a week of one region.
                     entry["best_rank_region_tag"] = (
@@ -270,12 +304,17 @@ async def aggregate_all_movies() -> List[dict]:
             logger.warning(f"Error reading {json_file}: {e}")
             continue
 
-    movies_list = list(movies_by_key.values())
+    movies_list = [m for m in movies_by_key.values() if not m["only_on_lists"]]
+    list_movies = [m for m in movies_by_key.values() if m["only_on_lists"]]
 
     # Sort by best weekend gross (highest first)
     movies_list.sort(key=lambda x: x["best_weekend_gross"], reverse=True)
 
-    return movies_list
+    # The lists' numbers do not compare with a gross, nor with each other.
+    list_movies.sort(key=lambda x: x["best_place"])
+    list_movies.sort(key=lambda x: max(x["weeks"]), reverse=True)
+
+    return movies_list + list_movies
 
 
 @router.get("/overview", response_class=HTMLResponse)
@@ -595,6 +634,7 @@ async def dashboard_page(request: Request):
             scheduler_enabled=settings.boxarr_scheduler_enabled,
             auto_add=settings.boxarr_features_auto_add,
             quality_upgrade=settings.boxarr_features_quality_upgrade,
+            streaming_hits=settings.boxarr_features_streaming_hits,
             next_update=next_update,
             auto_add_filters_active=auto_add_filters_active,
             filter_descriptions=filter_descriptions,
@@ -671,6 +711,18 @@ REGION_SEARCH_ALIASES: Dict[str, Tuple[str, ...]] = {
     "NL": ("holland",),
     "TR": ("turkey",),
 }
+
+
+def streaming_lists_text(sources: Sequence[Source]) -> str:
+    """Name the streaming lists for the setup page's "Include streaming hits".
+
+    E.g. "the Top 10 lists of Netflix and Prime Video, and from Nielsen's US
+    list for the other services". The sentence before it ends in "from".
+    """
+    services = [source.name for source in sources if source.description is None]
+    parts = [f"the Top 10 lists of {join_names(services)}"] if services else []
+    parts += [source.description for source in sources if source.description]
+    return ", and from ".join(parts)
 
 
 def _region_picker_rows(configured: List[str]) -> List[Dict[str, object]]:
@@ -822,6 +874,10 @@ async def setup_page(request: Request):
             box_office_region_name=region_selection_label(
                 [str(row["name"]) for row in box_office_region_rows if row["checked"]]
             ),
+            # The streaming services' own lists, named as they are registered
+            streaming_hits=settings.boxarr_features_streaming_hits,
+            streaming_hits_env_locked=streaming_hits_set_by_env(settings),
+            streaming_lists_text=streaming_lists_text(SOURCES),
             # Auto tagging
             auto_tag_enabled=settings.boxarr_features_auto_tag_enabled,
             auto_tag_text=settings.boxarr_features_auto_tag_text,
@@ -951,10 +1007,20 @@ async def serve_weekly_page(request: Request, year: int, week: int):
 
     # A week of several regions (or one whose region failed) gets a header
     # line, banners, region tags and tabs; ?region=XX shows that region's
-    # chart. A legacy or plain one-region week is left exactly as it was.
-    region_view = build_region_view(metadata, request.query_params.get("region"))
+    # chart. So does a week with streaming lists, which share one more tab.
+    # A legacy or plain one-region week is left exactly as it was.
+    region_view = build_region_view(
+        metadata,
+        request.query_params.get("region"),
+        lists_read_again(year, week),
+    )
     if region_view is not None and isinstance(movies, list):
-        movies = region_movies(movies, region_view["selected"])
+        movies = region_movies(
+            movies,
+            region_view["selected"],
+            region_view["list_names"],
+            region_view["one_region"],
+        )
 
     # Avoid synchronous full Radarr fetch; client will refresh statuses via AJAX
 
@@ -1218,7 +1284,14 @@ async def get_widget_data() -> WidgetData:
             with open(json_file) as f:
                 metadata = json.load(f)
             movies = []
-            for m in metadata.get("movies", [])[:10]:
+            # A box office chart, as before: films only found on streaming
+            # lists are left out, and take no place.
+            charted = [
+                m
+                for m in metadata.get("movies", [])
+                if not (isinstance(m, dict) and _is_list_film(m))
+            ]
+            for m in charted[:10]:
                 item = {
                     "rank": m.get("rank"),
                     "title": m.get("title"),

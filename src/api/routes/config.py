@@ -91,6 +91,8 @@ class SaveConfigRequest(BaseModel):
     # setup pages before multi-region post, or comma-joined codes. None
     # carries over the current value on save; an empty list is rejected.
     boxarr_features_box_office_region: Optional[Union[List[str], str]] = None
+    # Include streaming hits; None carries over the current value on save
+    boxarr_features_streaming_hits: Optional[bool] = None
     # HTTP request timeouts (seconds); None carries over the current value on save
     boxoffice_timeout: Optional[float] = Field(default=None, ge=5, le=600)
     radarr_timeout: Optional[float] = Field(default=None, ge=5, le=600)
@@ -726,6 +728,12 @@ async def save_configuration(config: SaveConfigRequest):
                     "quality_upgrade": config.boxarr_features_quality_upgrade,
                     "box_office_limit": config.boxarr_features_box_office_limit,
                     "box_office_region": _box_office_region_yaml(box_office_regions),
+                    # Omitted, it carries over like hide_ignored below.
+                    "streaming_hits": (
+                        config.boxarr_features_streaming_hits
+                        if config.boxarr_features_streaming_hits is not None
+                        else settings.boxarr_features_streaming_hits
+                    ),
                     "auto_tag_enabled": config.boxarr_features_auto_tag_enabled,
                     "auto_tag_text": config.boxarr_features_auto_tag_text,
                     "auto_add_options": {

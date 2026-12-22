@@ -236,6 +236,14 @@ class TestRegenerate:
         titles = [movie["title"] for movie in stored(tmp_path)["movies"]]
         assert titles == ["Swapped", "Bad Day", "In a Holidaze"]
 
+    def test_the_answer_marks_a_list_that_was_not_asked_for(self, app, tmp_path):
+        """Its status is an earlier run's. The stored week needs no mark."""
+        update(app(streaming_hits=True))
+        body = update(app(api_key="", streaming_hits=True))
+        marks = [entry.get("unread") for entry in body["region_status"]]
+        assert marks == [None, True]
+        assert "unread" not in json.dumps(stored(tmp_path))
+
     def test_many_weeks_are_one_download(self, app, downloads, tmp_path):
         client = app(streaming_hits=True)
         for week in (50, 45, 41, 35):

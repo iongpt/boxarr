@@ -21,7 +21,8 @@ from typing import Any, List
 import pytest
 
 from src.api.routes.weekly_regions import named_region_status
-from src.core.region_charts import RegionFetch
+from src.core.region_charts import FAILED_AT_RADARR, RegionFetch
+from src.core.week_builder import WeekBuildResult
 
 STATIC_JS = Path(__file__).resolve().parents[2] / "src" / "web" / "static" / "js"
 TEMPLATES = Path(__file__).resolve().parents[2] / "src" / "web" / "templates"
@@ -416,6 +417,108 @@ class TestDescribe:
         (result,) = _describe((data, True))
         assert result["outcome"] in {"success", "partial", "no_chart", "failed"}
         assert isinstance(result["message"], str)
+
+
+def _list(code: str, name: str, status: str = "ok", **extra: Any) -> dict:
+    """A streaming list's entry in the server's answer to a run."""
+    error = RAW if status in ("error", "stale") else None
+    fetch = RegionFetch(
+        region=code, status=status, error=error, name=name, listed=5, **extra
+    )
+    build = WeekBuildResult(2026, 50, [code], [fetch])
+    return named_region_status(build.region_status)[0]
+
+
+def _written(*entries: dict, regions: Any = (("", "ok"),)) -> Any:
+    """The server's answer to a run that wrote its week."""
+    status = [*_status(*regions), *entries]
+    failed = [
+        entry
+        for entry in status
+        if entry["status"] in ("error", "stale") and not entry.get("unread")
+    ]
+    return ({"success": True, "partial": bool(failed), "region_status": status}, True)
+
+
+@needs_node
+class TestStreamingLists:
+    def test_charts_are_counted_not_regions(self):
+        several, one = _describe(
+            _written(
+                _list("XN", "Netflix"),
+                _list("XP", "Prime Video", "error"),
+                _list("XA", "Apple TV", "stale"),
+                _list("XU", "US streaming"),
+                regions=(("", "ok"), ("DE", "ok")),
+            ),
+            _written(_list("XN", "Netflix")),
+        )
+        assert several["outcome"] == "partial"
+        assert several["message"] == (
+            "Updated 4 of 6 charts (Prime Video, Apple TV failed)"
+        )
+        assert one == {
+            "outcome": "success",
+            "summary": "Updated 2 of 2 charts",
+            "message": "Updated 2 of 2 charts",
+        }
+
+    def test_no_new_list_is_said_and_is_no_failure(self):
+        (result,) = _describe(
+            _written(
+                _list("XN", "Netflix"),
+                _list("XP", "Prime Video", "no_data"),
+                regions=(("", "ok"), ("FR", "no_data"), ("DE", "error")),
+            )
+        )
+        assert result["message"] == (
+            "Updated 2 of 5 charts (Germany failed; no chart for France; "
+            "no new list from Prime Video)"
+        )
+        (result,) = _describe(_written(_list("XP", "Prime Video", "no_data")))
+        assert result["outcome"] == "success"
+        assert result["message"] == (
+            "Updated 1 of 2 charts (no new list from Prime Video)"
+        )
+
+    def test_radarr_is_named_when_it_is_the_problem(self):
+        (result,) = _describe(
+            _written(
+                _list("XN", "Netflix", "error", failed_at=FAILED_AT_RADARR),
+                _list("XP", "Prime Video", "stale", failed_at=FAILED_AT_RADARR),
+                _list("XA", "Apple TV", "error"),
+            )
+        )
+        assert result["message"] == (
+            "Updated 1 of 4 charts (Apple TV failed; Radarr could not look up "
+            "the films from Netflix, Prime Video)"
+        )
+        (result,) = _describe(
+            _written(
+                _list("XN", "Netflix", "error", failed_at=FAILED_AT_RADARR),
+                _list("XP", "Prime Video", "error", failed_at=FAILED_AT_RADARR),
+            )
+        )
+        assert result["message"] == (
+            "Updated 1 of 3 charts (Radarr could not look up the streaming films)"
+        )
+
+    @pytest.mark.parametrize("status", ["ok", "no_data", "error", "stale"])
+    def test_a_list_this_run_did_not_ask_for_is_not_counted(self, status):
+        """An older week keeps the lists that have no back issues as stored."""
+        kept = _list("XP", "Prime Video", status, unread=True)
+        with_netflix, alone, regions = _describe(
+            _written(_list("XN", "Netflix"), kept),
+            _written(kept),
+            _written(kept, regions=(("", "ok"), ("DE", "ok"))),
+        )
+        assert with_netflix["message"] == "Updated 2 of 2 charts"
+        assert alone == {"outcome": "success", "summary": "", "message": ""}
+        assert regions["message"] == "Updated 2 of 2 regions"
+
+    def test_an_error_text_is_not_shown(self):
+        (result,) = _describe(_written(_list("XN", "Netflix", "error")))
+        assert "boom" not in json.dumps(result)
 
 
 # Every client call of the two update endpoints. Each is run on a partial,

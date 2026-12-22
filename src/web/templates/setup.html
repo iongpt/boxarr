@@ -411,6 +411,17 @@
                     <small class="text-muted">Which Box Office Mojo weekend charts to fetch: pick 1 to {{ box_office_region_max }}. Each region's chart is fetched on its own and the films are merged into one list per week, which the weekly page can also show region by region. Grosses are reported in US dollars for every region.</small>
                 </div>
 
+                <!-- Streaming lists -->
+                <div class="checkbox-group" style="margin-top: 1rem;">
+                    <input type="checkbox" id="streamingHits" name="boxarr_features_streaming_hits" class="checkbox-input"
+                           {% if streaming_hits %}checked{% endif %}{% if streaming_hits_env_locked %} disabled{% endif %}>
+                    <div>
+                        <label for="streamingHits" class="checkbox-label main">Include streaming hits</label>
+                        <div class="checkbox-label description">Also list new films from {{ streaming_lists_text }}. Usually about three new films a week. With Auto-Add on, they are added like box office films, but the minimum gross does not apply to them.</div>{% if streaming_hits_env_locked %}
+                        <small class="security-locked" id="streamingHitsLocked">🔒 Set by <code>BOXARR_FEATURES_STREAMING_HITS</code>. Change it there and restart Boxarr.</small>{% endif %}
+                    </div>
+                </div>
+
                 <!-- Auto-Add Advanced Options -->
                 <div id="autoAddOptions" class="auto-add-options {% if auto_add %}active{% endif %}" style="margin-left: 2rem; margin-top: 1rem; padding: 1rem; background: var(--bg-color); border-radius: 8px; border-left: 3px solid var(--primary-color);">
                     <!-- Top X Movies Limit -->
@@ -1156,8 +1167,8 @@
     </div>
 
 <script src="{{ request.scope.get('root_path', '') }}/static/js/theme-manager.js?v=1"></script>
-<script src="{{ request.scope.get('root_path', '') }}/static/js/update-result.js?v=1"></script>
-<script src="{{ request.scope.get('root_path', '') }}/static/js/app.js?v=13"></script>
+<script src="{{ request.scope.get('root_path', '') }}/static/js/update-result.js?v=2"></script>
+<script src="{{ request.scope.get('root_path', '') }}/static/js/app.js?v=14"></script>
 <script>
 // Sync theme select with current preference
 document.addEventListener('DOMContentLoaded', function() {

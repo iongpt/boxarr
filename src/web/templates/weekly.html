@@ -463,7 +463,13 @@
     margin: 0;
 }
 </style>
-{% endif %}{% endblock %}
+{% if region_view.lists %}<style>
+/* "#10 US streaming" can reach the "Ignored" badge, which moves below it. */
+.rank-badge.with-region ~ .ignored-badge {
+    top: 48px;
+}
+</style>
+{% endif %}{% endif %}{% endblock %}
 
 {% block scripts %}
 <script>
@@ -586,8 +592,8 @@
              dates in its tooltip, and a banner for any that did not come
              through. Every code, name and error is stored data: escaped. -->
         <div class="region-line" id="regionLine">
-            <strong>Regions:</strong>
-            {% for region in region_view.regions %}<span class="region-name" title="{{ region.weekend }}">{{ region.name }}{% if region.status != 'ok' %} ⚠️{% endif %}</span>{% if not loop.last %} · {% endif %}{% endfor %}
+            <strong>{% if region_view.lists %}Charts{% else %}Regions{% endif %}:</strong>
+            {% for region in region_view.regions + region_view.lists %}<span class="region-name" title="{{ region.weekend }}">{{ region.name }}{% if region.status != 'ok' %} ⚠️{% endif %}</span>{% if not loop.last %} · {% endif %}{% endfor %}
         </div>
         {% for banner in region_view.banners %}
         <div class="region-banner{% if banner.status == 'error' %} error{% endif %}" role="status">⚠️ {{ banner.message }}</div>
@@ -660,14 +666,14 @@
     <!-- One tab per region: the combined list, or one region's chart with
          that region's ranks and grosses (?region=XX). -->
     {% set week_path = request.scope.get('root_path', '') ~ '/' ~ week_data.year ~ 'W' ~ ('%02d'|format(week_data.week)) %}
-    <nav class="region-tabs" id="regionTabs" aria-label="Box office regions">
+    <nav class="region-tabs" id="regionTabs" aria-label="{% if region_view.lists %}Charts{% else %}Box office regions{% endif %}">
         <a href="{{ week_path }}" class="region-tab{% if region_view.selected is none %} active{% endif %}"{% if region_view.selected is none %} aria-current="page"{% endif %}>All</a>
         {% for region in region_view.regions %}
         <a href="{{ week_path }}?region={{ region.param|urlencode }}" class="region-tab{% if region.active %} active{% endif %}"{% if region.active %} aria-current="page"{% endif %} title="{{ region.weekend }}">{{ region.name }}</a>
-        {% endfor %}
+        {% endfor %}{% if region_view.lists %}<a href="{{ week_path }}?region=streaming" class="region-tab{% if region_view.selected == 'streaming' %} active{% endif %}"{% if region_view.selected == 'streaming' %} aria-current="page"{% endif %}>Streaming</a>{% endif %}
     </nav>
     {% if region_view.selected is not none %}
-    <div class="region-chart-note">Showing the {{ region_view.selected_name }} chart: ranks and weekend grosses are that region's.</div>
+    <div class="region-chart-note">{% if region_view.selected == 'streaming' %}New films on the streaming lists. {{ region_view.list_note }}. Not every film on a list is shown, so places skip.{% else %}Showing the {{ region_view.selected_name }} chart: ranks and weekend grosses are that region's.{% endif %}</div>
     {% endif %}{% endif %}
     
     <!-- Movies Grid -->
@@ -675,7 +681,7 @@
         {% for movie in week_data.movies %}
         {% set is_ignored = movie.tmdb_id and movie.tmdb_id in ignored_tmdb_ids %}
         <div class="movie-card{% if is_ignored %} ignored{% if hide_ignored %} ignored-hidden{% endif %}{% endif %}" data-movie-id="{{ movie.radarr_id or '' }}" data-tmdb-id="{{ movie.tmdb_id or '' }}" data-bom-imdb-id="{{ movie.bom_imdb_id or '' }}">
-            <div class="rank-badge{% if region_view %} with-region{% endif %}">#{{ movie.rank }}{% if region_view %} <span class="region-tag">{{ movie.region_tag }}</span>{% endif %}</div>
+            <div class="rank-badge{% if region_view and movie.region_tag %} with-region{% endif %}">#{{ movie.rank }}{% if region_view and movie.region_tag %} <span class="region-tag">{{ movie.region_tag }}</span>{% endif %}</div>
             {% if is_ignored %}
             <div class="ignored-badge">Ignored</div>
             {% endif %}
@@ -699,8 +705,9 @@
                     {% if movie.genres %}<span>{{ movie.genres }}</span>{% endif %}
                     {% if movie.weekend_gross %}
                     <span>Weekend{% if region_view and region_view.selected is none and region_view.regions|length > 1 %} ({{ movie.region_tag }}){% endif %}: ${{ "{:,.0f}".format(movie.weekend_gross) }}</span>
-                    {% endif %}{% if region_view and movie.also %}
-                    <span class="region-also">Also: {% for also in movie.also %}<span title="{{ also.name }}">{% if also.rank is not none %}#{{ also.rank }} {% endif %}{{ also.tag }}</span>{% if not loop.last %} · {% endif %}{% endfor %}</span>{% endif %}
+                    {% endif %}{% if region_view and movie.number %}
+                    <span>{{ movie.number }}</span>{% endif %}{% if region_view and movie.also %}
+                    <span class="region-also">Also: {% for also in movie.also %}<span title="{{ also.name }}">{% if also.rank is not none %}#{{ also.rank }} {% endif %}{{ also.tag }}{% if also.number %}, {{ also.number }}{% endif %}</span>{% if not loop.last %} · {% endif %}{% endfor %}</span>{% endif %}
                 </div>
                 
                 <!-- Status Badge -->
@@ -769,7 +776,7 @@
         </div>
         {% endfor %}
     </div>{% if region_view and not week_data.movies %}
-    <p class="region-empty">No movies from {{ region_view.selected_name or 'any region' }} this week.</p>{% endif %}
+    <p class="region-empty">{% if region_view.selected == 'streaming' %}No streaming films to show this week.{% else %}No movies from {{ region_view.selected_name or 'any region' }} this week.{% endif %}</p>{% endif %}
     
     <!-- Footer -->
     <div class="week-footer">

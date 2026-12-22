@@ -1361,9 +1361,9 @@ function describeLastRun(run) {
     }
     let note = `${run.matched_count}/${run.total_count} matched`;
     const failed = run.partial
-        ? window.BoxarrUpdateResult.failedRegionNames(run.region_status)
+        ? window.BoxarrUpdateResult.failureNote(run.region_status)
         : '';
-    if (failed) note += `, ${failed} failed`;
+    if (failed) note += `, ${failed}`;
     return { note: `(${note})`, title: '' };
 }
 
@@ -2341,6 +2341,12 @@ function reloadScheduler() {
         // value over.
         if (regionPicker() && !regionPickerLocked()) {
             config.boxarr_features_box_office_region = regionSelection.slice();
+        }
+        // Posted even when unchecked, like hideIgnored above. Locked by its
+        // environment variable, it is left out like the regions.
+        const streamingHits = document.getElementById('streamingHits');
+        if (streamingHits && !streamingHits.disabled) {
+            config.boxarr_features_streaming_hits = streamingHits.checked;
         }
         // Handle new auto-add advanced options
         config.boxarr_features_auto_add_limit = parseInt(document.getElementById('autoAddLimit')?.value || '10');

@@ -813,7 +813,7 @@ def test_signed_in_pages_carry_the_logout_control(forms, monkeypatch, tmp_path):
         assert 'onclick="boxarrSignOut()"' in page.text
         assert f"Sign out ({USERNAME})" in page.text
         assert page.headers["cache-control"] == "private"
-        assert "/static/js/app.js?v=13" in page.text
+        assert "/static/js/app.js?v=14" in page.text
     assert ".nav-logout" in overview.text
 
 

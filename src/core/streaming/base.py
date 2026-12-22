@@ -77,6 +77,9 @@ class Source:
     max_age_days: int = 7
     # Whether lists of past weeks can be read too.
     has_history: bool = False
+    # What the setup page calls the list. None for a service's own weekly
+    # Top 10, which goes by the service's name.
+    description: Optional[str] = None
 
 
 def fold(text: Any) -> str:
