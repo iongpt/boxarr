@@ -2,7 +2,7 @@
 
 import time
 import zlib
-from typing import Iterator
+from typing import Dict, Iterator, Tuple
 
 import httpx
 
@@ -16,12 +16,36 @@ STALL_SECONDS = 10.0
 # Unpacked. The largest page read today is under 2 MB.
 MAX_BYTES = 20_000_000
 MAX_REDIRECTS = 3
+# A page this recent is not downloaded again: filling many past weeks from the
+# dashboard is one request, and so one run, per week.
+KEEP_SECONDS = 600.0
 
 _PIECE_BYTES = 65_536
+
+# URL -> (when it was downloaded, text): one page per source.
+_recent: Dict[str, Tuple[float, str]] = {}
 
 
 class DownloadFailed(Exception):
     """A page could not be read within Boxarr's limits."""
+
+
+def recent_get(url: str) -> str:
+    """Return a page's text, downloaded now or in the last KEEP_SECONDS.
+
+    Raises:
+        As http_get; a failed download is not remembered
+    """
+    now = time.monotonic()
+    page = _recent.get(url)
+    if page is None or now - page[0] > KEEP_SECONDS:
+        page = _recent[url] = (now, http_get(url))
+    return page[1]
+
+
+def forget(url: str) -> None:
+    """Download a page again next time: what was kept of it is no use."""
+    _recent.pop(url, None)
 
 
 def http_get(url: str) -> str:

@@ -51,16 +51,17 @@ def region_name(code: str) -> str:
 def named_region_status(statuses: Any) -> Any:
     """A run's region status entries for an API answer, each with its name.
 
-    The stored entries carry only the area code; an answer adds ``name``
-    (:func:`region_name`) to each, so a page words its messages with the
-    names the weekly page uses. Anything that is not a readable entry is
-    passed through as it is, and the stored entries are never changed.
+    A region's stored entry carries only the area code; an answer adds
+    ``name`` (:func:`region_name`) to it, so a page words its messages with
+    the names the weekly page uses. A streaming list's entry has its own.
+    Anything that is not a readable entry is passed through as it is, and the
+    stored entries are never changed.
     """
     if not isinstance(statuses, list):
         return statuses
     return [
         (
-            {**entry, "name": region_name(entry["region"])}
+            {**entry, "name": entry.get("name") or region_name(entry["region"])}
             if isinstance(entry, dict) and isinstance(entry.get("region"), str)
             else entry
         )

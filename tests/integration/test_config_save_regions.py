@@ -192,6 +192,7 @@ class TestSaveRejects:
             (["NLD"], "Invalid box office region 'NLD'"),
             (["NL", 5], "Invalid box office region 5"),
             ("NL,DE?", "Invalid box office region 'DE?'"),
+            (["NL", "XN"], "'XN' (reserved for a streaming list)"),
             # False is Norway only to absorb YAML's unquoted NO, not in JSON.
             ([False, "DE"], "Invalid box office region False"),
             (False, "Invalid box office region False"),

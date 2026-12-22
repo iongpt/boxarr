@@ -17,12 +17,18 @@ appearance: the best per-market rank, ties going to the market configured
 first. The list is ordered by (lead rank, configured position of the lead
 market, -best weekend gross), which interleaves the charts: #1 domestic,
 #1 Romania, #2 domestic, #2 Romania, and so on.
+
+A streaming service's list (src.core.streaming) is one more chart of the week,
+under a code of its own (:data:`STREAMING_CODES`). It joins the others by
+IMDb id only, never leads a film that is in cinemas, and comes after every
+cinema chart (:func:`chart_order`).
 """
 
 import time
 from dataclasses import dataclass, field, replace
 from typing import Any, Callable, Dict, List, Optional, Sequence, Set, Tuple
 
+from ..utils.config import STREAMING_CODES
 from ..utils.logger import get_logger
 from .boxoffice import (
     BoxOfficeMovie,
@@ -80,6 +86,13 @@ class RegionFetch:
     # Those places as rows without an IMDb id. Not stored.
     unnamed: List[BoxOfficeMovie] = field(default_factory=list, repr=False)
     failed_at: Optional[str] = None
+    # A stored list this run did not ask for: its status is an earlier run's.
+    unread: bool = False
+
+    @property
+    def label(self) -> str:
+        """The chart's name for logs and messages."""
+        return self.name or region_label(self.region)
 
     @property
     def has_rows(self) -> bool:
@@ -89,7 +102,7 @@ class RegionFetch:
     @property
     def failed(self) -> bool:
         """Whether this market could not be fetched this run."""
-        return self.status in (STATUS_ERROR, STATUS_STALE)
+        return not self.unread and self.status in (STATUS_ERROR, STATUS_STALE)
 
     def to_status(self) -> Dict[str, Any]:
         """Return the stored ``region_status`` entry for this market."""
@@ -115,6 +128,11 @@ class RegionFetch:
         return entry
 
 
+def is_streaming(code: Optional[str]) -> bool:
+    """Whether a chart's code is a streaming list's, not a Mojo market's."""
+    return code in STREAMING_CODES
+
+
 def region_order(regions: Sequence[str]) -> Dict[str, int]:
     """Map each configured area code to its configured position."""
     order: Dict[str, int] = {}
@@ -133,9 +151,26 @@ def _rank(value: Any) -> int:
     return value if isinstance(value, int) and not isinstance(value, bool) else _NO_RANK
 
 
+def chart_order(
+    rank: Any, code: Optional[str], order: Dict[str, int]
+) -> Tuple[int, int, int]:
+    """Sort key of one chart appearance; every ordering of charts uses it.
+
+    The cinema charts come first, interleaved: by rank, then by configured
+    position. Each streaming list follows on its own, in list order: a #1 on
+    one service and a #2 on another say nothing about each other.
+    """
+    if is_streaming(code):
+        return (1, _position(code, order), _rank(rank))
+    return (0, _rank(rank), _position(code, order))
+
+
 def region_row(code: str, movie: BoxOfficeMovie) -> Dict[str, Any]:
-    """Return the stored per-market row for a chart row."""
-    return {
+    """Return the stored per-market row for a chart row.
+
+    ``audience`` is there only when a streaming list gives a number.
+    """
+    row: Dict[str, Any] = {
         "code": code,
         "title": movie.title,
         "rank": movie.rank,
@@ -144,6 +179,9 @@ def region_row(code: str, movie: BoxOfficeMovie) -> Dict[str, Any]:
         "weeks": movie.weeks_released,
         "theaters": movie.theater_count,
     }
+    if movie.audience:
+        row["audience"] = movie.audience
+    return row
 
 
 def region_rows(movie: BoxOfficeMovie) -> List[Dict[str, Any]]:
@@ -159,10 +197,13 @@ def row_codes(rows: Sequence[Dict[str, Any]]) -> Set[str]:
 
 
 def lead_row(rows: Sequence[Dict[str, Any]], order: Dict[str, int]) -> Dict[str, Any]:
-    """Pick the lead appearance: best rank, ties to the market listed first."""
+    """Pick the lead appearance: best rank, ties to the market listed first.
+
+    A streaming row leads only a film without a cinema row.
+    """
     return min(
         rows,
-        key=lambda row: (_rank(row.get("rank")), _position(row.get("code"), order)),
+        key=lambda row: chart_order(row.get("rank"), row.get("code"), order),
     )
 
 
@@ -187,10 +228,10 @@ def chart_sort_key(
     region: Optional[str],
     rows: Sequence[Dict[str, Any]],
     order: Dict[str, int],
-) -> Tuple[int, int, float]:
-    """Sort key of a merged film: lead rank, lead market, -best gross."""
+) -> Tuple[int, int, int, float]:
+    """Sort key of a merged film: its lead's chart_order, then -best gross."""
     gross = best_weekend_gross(rows)
-    return (_rank(rank), _position(region, order), -(gross or 0.0))
+    return (*chart_order(rank, region, order), -(gross or 0.0))
 
 
 def _sort_movies(
@@ -234,6 +275,7 @@ def _from_rows(
         release_url=source.release_url,
         region=lead_code,
         regions=rows,
+        audience=lead.get("audience"),
     )
 
 
@@ -255,6 +297,28 @@ def imdb_ids_conflict(first: Optional[str], second: Optional[str]) -> bool:
     first_key = _normalized_imdb_id(first)
     second_key = _normalized_imdb_id(second)
     return bool(first_key and second_key and first_key != second_key)
+
+
+def names_its_film(
+    rows: Sequence[Dict[str, Any]],
+    chart_id: Optional[str],
+    film_id: Optional[str],
+) -> bool:
+    """Whether a film found for a chart entry may join it to another entry.
+
+    An entry with a cinema row may be joined through the film its title led
+    to, in Radarr or on TMDB. One found only on streaming lists may not: that
+    film has to carry the entry's own IMDb id.
+
+    Args:
+        rows: The entry's per-market rows
+        chart_id: The IMDb id its charts give
+        film_id: The IMDb id of the film found for it
+    """
+    if not all(is_streaming(row.get("code")) for row in rows):
+        return True
+    chart_key = _normalized_imdb_id(chart_id)
+    return chart_key is not None and chart_key == _normalized_imdb_id(film_id)
 
 
 def _describe_weekend(
@@ -382,6 +446,9 @@ def merge_region_charts(
 ) -> List[BoxOfficeMovie]:
     """Merge the markets' charts into one deduplicated list of films.
 
+    A streaming row joins a film by IMDb id only: its own is certain, and a
+    cinema row without one can be another film of the same title.
+
     Args:
         fetches: The markets' fetches; those without rows (no data, error)
             are ignored
@@ -407,7 +474,9 @@ def merge_region_charts(
         code = fetch.region
         for movie in fetch.movies:
             key = _normalized_imdb_id(movie.imdb_id)
-            title = matcher.normalize_title(movie.title or "")
+            title = (
+                "" if is_streaming(code) else matcher.normalize_title(movie.title or "")
+            )
 
             group: Optional[_Group] = None
             if key:
@@ -468,7 +537,8 @@ def collapse_match_results(
     earlier one. Results covering a common market are left apart, so a
     single market's chart is never changed. So are two results whose Mojo
     IMDb ids differ: the matcher can match a different film of the same or
-    a similar title, and merging would hide it.
+    a similar title, and merging would hide it. A streaming film joins only
+    through a Radarr movie that has its IMDb id (:func:`names_its_film`).
 
     Args:
         results: Match results over a merged list
@@ -484,7 +554,11 @@ def collapse_match_results(
 
     for result in results:
         radarr_id = result.radarr_movie.id if result.is_matched else None
-        if radarr_id is not None:
+        if radarr_id is not None and names_its_film(
+            region_rows(result.box_office_movie),
+            result.box_office_movie.imdb_id,
+            result.radarr_movie.imdbId,
+        ):
             codes = row_codes(region_rows(result.box_office_movie))
             target = next(
                 (
@@ -547,6 +621,95 @@ def _stored_chart(stored: Dict[str, Any], code: str) -> List[Tuple[int, str]]:
     return sorted(chart)
 
 
+def _stored_status(stored: Dict[str, Any], code: str) -> Optional[Dict[str, Any]]:
+    """Return one chart's stored ``region_status`` entry, if it has one."""
+    if code not in (stored.get("regions") or []):
+        return None
+    return next(
+        (
+            status
+            for status in stored.get("region_status") or []
+            if isinstance(status, dict) and status.get("region") == code
+        ),
+        None,
+    )
+
+
+def _stored_rows(stored: Dict[str, Any], code: str) -> List[BoxOfficeMovie]:
+    """Return one chart's stored rows as chart rows, by rank."""
+    rows: List[BoxOfficeMovie] = []
+    for movie in stored.get("movies") or []:
+        if not isinstance(movie, dict):
+            continue
+        for row in movie.get("regions") or []:
+            if not isinstance(row, dict) or (row.get("code") or "") != code:
+                continue
+            if _rank(row.get("rank")) == _NO_RANK:
+                continue
+            rows.append(
+                BoxOfficeMovie(
+                    rank=row["rank"],
+                    title=row.get("title") or movie.get("title") or "",
+                    weekend_gross=row.get("weekend_gross"),
+                    total_gross=row.get("total_gross"),
+                    weeks_released=row.get("weeks"),
+                    theater_count=row.get("theaters"),
+                    imdb_id=movie.get("bom_imdb_id"),
+                    region=code,
+                    audience=row.get("audience"),
+                )
+            )
+    return sorted(rows, key=lambda movie: _rank(movie.rank))
+
+
+def stored_streaming_lists(stored: Dict[str, Any]) -> Dict[str, RegionFetch]:
+    """Return a stored week's streaming lists by code, as they were stored.
+
+    Each keeps its rows and its status, for a build that does not read the
+    list again; the error behind that status was an earlier run's, and is
+    left out.
+    """
+    lists: Dict[str, RegionFetch] = {}
+    for code in stored.get("regions") or []:
+        entry = _stored_status(stored, code) if is_streaming(code) else None
+        if entry is None:
+            continue
+        lists[code] = RegionFetch(
+            region=code,
+            status=entry.get("status") or STATUS_ERROR,
+            movies=_stored_rows(stored, code),
+            weekend_start=entry.get("weekend_start"),
+            weekend_end=entry.get("weekend_end"),
+            carried_from=entry.get("carried_from"),
+            name=entry.get("name"),
+            listed=entry.get("listed") or 0,
+            unchecked=entry.get("unchecked") or 0,
+            failed_at=entry.get("failed_at"),
+            unread=True,
+        )
+    return lists
+
+
+def name_as_stored(fetch: RegionFetch, stored: RegionFetch) -> None:
+    """Give places Radarr could not look up the films they had before.
+
+    Args:
+        fetch: A streaming list just read; changed in place
+        stored: The list the week holds for the same source
+    """
+    films = {movie.title: movie.imdb_id for movie in stored.movies}
+    named = {movie.imdb_id for movie in fetch.movies}
+    unnamed: List[BoxOfficeMovie] = []
+    for movie in fetch.unnamed:
+        imdb_id = films.get(movie.title)
+        if imdb_id and imdb_id not in named:
+            fetch.movies.append(replace(movie, imdb_id=imdb_id))
+            named.add(imdb_id)
+        else:
+            unnamed.append(movie)
+    fetch.unnamed, fetch.unchecked = unnamed, len(unnamed)
+
+
 def stored_region_fetch(stored: Dict[str, Any], failed: RegionFetch) -> RegionFetch:
     """Rebuild a failed market from a stored week, as a stale fetch.
 
@@ -568,14 +731,7 @@ def stored_region_fetch(stored: Dict[str, Any], failed: RegionFetch) -> RegionFe
         own = _stored_chart(stored, code)
         if own and own == _stored_chart(stored, ""):
             return failed
-    previous = next(
-        (
-            status
-            for status in stored.get("region_status") or []
-            if isinstance(status, dict) and status.get("region") == code
-        ),
-        None,
-    )
+    previous = _stored_status(stored, code)
     if previous is None or previous.get("status") not in (
         STATUS_OK,
         STATUS_NO_DATA,
@@ -583,34 +739,12 @@ def stored_region_fetch(stored: Dict[str, Any], failed: RegionFetch) -> RegionFe
     ):
         return failed
 
-    rows: List[BoxOfficeMovie] = []
-    for movie in stored.get("movies") or []:
-        if not isinstance(movie, dict):
-            continue
-        for row in movie.get("regions") or []:
-            if not isinstance(row, dict) or (row.get("code") or "") != code:
-                continue
-            if _rank(row.get("rank")) == _NO_RANK:
-                continue
-            rows.append(
-                BoxOfficeMovie(
-                    rank=row["rank"],
-                    title=row.get("title") or movie.get("title") or "",
-                    weekend_gross=row.get("weekend_gross"),
-                    total_gross=row.get("total_gross"),
-                    weeks_released=row.get("weeks"),
-                    theater_count=row.get("theaters"),
-                    imdb_id=movie.get("bom_imdb_id"),
-                    region=code,
-                )
-            )
-    rows.sort(key=lambda movie: _rank(movie.rank))
-
+    rows = _stored_rows(stored, code)
     carried_from = (
         previous.get("carried_from") if previous.get("status") == STATUS_STALE else None
     ) or stored.get("generated_at")
     logger.warning(
-        f"Kept the stored {region_label(code)} chart ({len(rows)} movies, "
+        f"Kept the stored {failed.label} chart ({len(rows)} movies, "
         f"fetched {carried_from}) after this run's fetch failed"
     )
     return RegionFetch(
@@ -623,4 +757,7 @@ def stored_region_fetch(stored: Dict[str, Any], failed: RegionFetch) -> RegionFe
         error=failed.error,
         exception=failed.exception,
         carried_from=carried_from,
+        name=failed.name,
+        listed=previous.get("listed") or 0,
+        failed_at=failed.failed_at,
     )

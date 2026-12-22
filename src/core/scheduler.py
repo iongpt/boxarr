@@ -24,8 +24,10 @@ from .boxoffice import BoxOfficeService
 from .exceptions import SchedulerError
 from .library_sync import WEEKLY_WRITE_LOCK, refresh_weekly_data_from_radarr
 from .matcher import MatchResult, MovieMatcher
+from .missed_lists import fill_missed_lists
 from .models import MovieStatus
 from .radarr import RadarrService
+from .streaming import StreamingLists
 from .week_builder import WeekBuildError, WeekBuildResult, build_week
 
 logger = get_logger(__name__)
@@ -203,7 +205,9 @@ class BoxarrScheduler:
 
         Every configured region is fetched and merged into the week's one
         list (see :func:`~src.core.week_builder.build_week`). Every run that
-        reaches the fetch is saved to history, failed ones included.
+        reaches the fetch is saved to history, failed ones included. With
+        streaming hits on, a run for the current week also gives the weeks
+        before it the streaming lists they missed.
 
         Args:
             year: Optional year to fetch (defaults to current)
@@ -265,6 +269,11 @@ class BoxarrScheduler:
                 radarr_service = RadarrService()
                 built.append(radarr_service)
 
+            now = self._scheduler_now()
+            streaming: Optional[StreamingLists] = None
+            if settings.boxarr_features_streaming_hits and settings.radarr_api_key:
+                streaming = StreamingLists(radarr_service, now.date())
+
             # Determine target (top) year/week for this run
             if year and week:
                 actual_year = year
@@ -275,7 +284,7 @@ class BoxarrScheduler:
                 # that zone (#145), where the host's clock (UTC in Docker) can
                 # already be on Monday and pick the weekend still under way.
                 _, _, actual_year, actual_week = boxoffice_service.get_weekend_dates(
-                    self._scheduler_now()
+                    now
                 )
 
             # Fetch every region, merge, match, auto-add and write the week.
@@ -291,8 +300,20 @@ class BoxarrScheduler:
                     radarr_service=radarr_service,
                     matcher=self.matcher,
                     auto_add=settings.boxarr_features_auto_add,
+                    streaming=streaming,
                 )
             )
+            if streaming is not None and not (year and week):
+                await self._run_in_executor(
+                    partial(
+                        fill_missed_lists,
+                        build,
+                        streaming,
+                        radarr_service=radarr_service,
+                        matcher=self.matcher,
+                        auto_add=settings.boxarr_features_auto_add,
+                    )
+                )
 
             # Refresh all stored weekly pages against current Radarr
             # status/details - also when this week's legacy file was kept.

@@ -14,6 +14,7 @@ from .region_charts import (
     chart_sort_key,
     imdb_ids_conflict,
     lead_row,
+    names_its_film,
     region_order,
     region_rows,
     row_codes,
@@ -72,20 +73,25 @@ def _combine_entries(
         _entry_rows(first) + _entry_rows(second),
         key=lambda row: order.get(row.get("code") or "", len(order)),
     )
-    lead = lead_row(rows, order)
-    combined = dict(base)
-    combined.update(
-        {
-            "rank": lead.get("rank"),
-            "title": lead.get("title") or base.get("title"),
-            "weekend_gross": lead.get("weekend_gross"),
-            "total_gross": lead.get("total_gross"),
-            "region": lead.get("code") or "",
-            "regions": rows,
-            "bom_imdb_id": base.get("bom_imdb_id") or other.get("bom_imdb_id"),
-        }
-    )
+    combined = _with_rows(base, rows, order)
+    combined["bom_imdb_id"] = base.get("bom_imdb_id") or other.get("bom_imdb_id")
     return combined
+
+
+def _with_rows(
+    entry: Dict[str, Any], rows: List[Dict[str, Any]], order: Dict[str, int]
+) -> Dict[str, Any]:
+    """Return a stored entry with these region rows, led by the best of them."""
+    lead = lead_row(rows, order)
+    return {
+        **entry,
+        "rank": lead.get("rank"),
+        "title": lead.get("title") or entry.get("title"),
+        "weekend_gross": lead.get("weekend_gross"),
+        "total_gross": lead.get("total_gross"),
+        "region": lead.get("code") or "",
+        "regions": rows,
+    }
 
 
 def collapse_by_tmdb_id(
@@ -100,7 +106,8 @@ def collapse_by_tmdb_id(
     Only entries covering different regions, at least one of them not in
     Radarr, are merged; a single region's chart is never changed. Entries
     whose Mojo IMDb ids differ are different films and stay apart, even when
-    a title lookup fell back to the same TMDB result for both.
+    a title lookup fell back to the same TMDB result for both. A streaming
+    film joins only through a TMDB film that has its IMDb id.
 
     Args:
         entries: Stored movie entries in chart order
@@ -116,7 +123,9 @@ def collapse_by_tmdb_id(
 
     for entry in entries:
         tmdb_id = entry.get("tmdb_id")
-        if tmdb_id:
+        if tmdb_id and names_its_film(
+            _entry_rows(entry), entry.get("bom_imdb_id"), entry.get("imdb_id")
+        ):
             codes = row_codes(_entry_rows(entry))
             target = next(
                 (
@@ -180,6 +189,70 @@ def collapse_stored_week(data: Dict[str, Any]) -> bool:
     data["total_movies"] = len(collapsed)
     data["matched_movies"] = sum(1 for m in collapsed if m.get("radarr_id"))
     return True
+
+
+def replace_streaming_list(
+    data: Dict[str, Any], status: Dict[str, Any], entries: List[Dict[str, Any]]
+) -> None:
+    """Put one streaming list into a stored week, for the one it holds.
+
+    Every other chart keeps its rows and its status, and every film that is
+    not on either list stays exactly as it was stored. An entry that turns out
+    to be the same TMDB film as another is joined to it by the refresh from
+    Radarr (:func:`collapse_stored_week`).
+
+    Args:
+        data: A stored week that holds a list of this source; changed in place
+        status: The new list's ``region_status`` entry
+        entries: The new list's films as stored entries, with its row only
+    """
+    code = status["region"]
+    order = region_order(data["regions"])
+    new = list(entries)
+
+    def _take_new(movie: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+        """The new list's entry for a stored film, by IMDb id or Radarr link."""
+        for entry in new:
+            same_id = movie.get("bom_imdb_id") == entry["bom_imdb_id"]
+            same_link = (
+                entry["radarr_id"]
+                and movie.get("radarr_id") == entry["radarr_id"]
+                and entry["imdb_id"] == entry["bom_imdb_id"]
+                and not movie.get("bom_imdb_id")
+            )
+            if same_id or same_link:
+                new.remove(entry)
+                return entry
+        return None
+
+    movies: List[Dict[str, Any]] = []
+    for movie in data["movies"]:
+        stored = _entry_rows(movie)
+        rows = [row for row in stored if (row.get("code") or "") != code]
+        entry = _take_new(movie)
+        if entry is not None:
+            rows += entry["regions"]
+            rows.sort(key=lambda row: order.get(row.get("code") or "", len(order)))
+            movie = {
+                **movie,
+                "bom_imdb_id": movie.get("bom_imdb_id") or entry["bom_imdb_id"],
+            }
+        if rows:
+            movies.append(movie if rows == stored else _with_rows(movie, rows, order))
+
+    movies += new
+    movies.sort(
+        key=lambda entry: chart_sort_key(
+            entry.get("rank"), entry.get("region"), _entry_rows(entry), order
+        )
+    )
+    data["movies"] = movies
+    data["total_movies"] = len(movies)
+    data["matched_movies"] = sum(1 for movie in movies if movie.get("radarr_id"))
+    data["region_status"] = [
+        status if isinstance(old, dict) and old.get("region") == code else old
+        for old in data["region_status"]
+    ]
 
 
 class WeeklyDataGenerator:
@@ -264,8 +337,9 @@ class WeeklyDataGenerator:
 
         Every key of a single-region week is kept as it was. Added: per
         movie ``region`` (its lead region), ``regions`` (one row per region
-        it charted in) and ``bom_imdb_id`` (Box Office Mojo's IMDb id); per
-        file ``data_version``, ``regions`` and ``region_status``.
+        it charted in) and ``bom_imdb_id`` (Box Office Mojo's IMDb id, or
+        the one a streaming list's film was found by); per file
+        ``data_version``, ``regions`` and ``region_status``.
 
         Args:
             match_results: Movie matching results, in chart order

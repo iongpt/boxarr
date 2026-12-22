@@ -16,7 +16,14 @@ from .ignore_list import IgnoreList
 from .languages import is_known_language, normalize_language
 from .matcher import MatchResult
 from .radarr import RadarrService
-from .region_charts import best_weekend_gross, imdb_ids_conflict, region_order
+from .region_charts import (
+    best_weekend_gross,
+    chart_order,
+    imdb_ids_conflict,
+    is_streaming,
+    region_order,
+    region_rows,
+)
 from .root_folder_manager import RootFolderManager
 from .tmdb_pick import resolve_tmdb_pick
 
@@ -194,6 +201,7 @@ def auto_add_missing_movies(  # noqa: C901
     *,
     regions: Optional[Sequence[str]] = None,
     radarr_movies: Optional[Sequence[Any]] = None,
+    already_added: int = 0,
 ) -> List[str]:
     """
     Add unmatched movies to Radarr with filters and validation.
@@ -201,12 +209,14 @@ def auto_add_missing_movies(  # noqa: C901
     The unmatched films of every region are considered in one pass, in
     chart order: lead rank, then the lead region's configured position
     (#1 domestic, #1 Romania, #2 domestic, ...). For one region that is
-    simply the rank. The auto-add limit is one cap for the whole run on the
-    films actually added (#139): a film a filter drops, an ignored film, one
-    on Radarr's exclusion list (unless
-    ``boxarr_features_auto_add_skip_radarr_exclusions`` is off), one not
-    found on TMDB and one Radarr rejects do not use a slot, and the pass
-    stops once the limit is reached. It also stops after
+    simply the rank. Films found only on streaming lists come after all of
+    those, and the minimum gross does not apply to a film on such a list.
+
+    The auto-add limit is one cap for the whole run on the films actually
+    added (#139): a film a filter drops, an ignored film, one on Radarr's
+    exclusion list (unless ``boxarr_features_auto_add_skip_radarr_exclusions``
+    is off), one not found on TMDB and one Radarr rejects do not use a slot,
+    and the pass stops once the limit is reached. It also stops after
     ``MAX_RADARR_FAILURES_IN_A_ROW`` failures in a row that mean Radarr is
     not answering (a timeout, a refused connection, a 5xx). A film whose
     TMDB pick is already in the Radarr library is counted as present, and a
@@ -219,6 +229,8 @@ def auto_add_missing_movies(  # noqa: C901
         top_year: Year used for re-release filtering
         regions: Configured area codes, in order; defaults to the setting
         radarr_movies: The Radarr library the results were matched against
+        already_added: Films this run added before, in another week it built;
+            they count towards the limit
 
     Returns:
         List of added movie titles
@@ -233,9 +245,9 @@ def auto_add_missing_movies(  # noqa: C901
         regions if regions is not None else configured_box_office_regions(settings)
     )
 
-    def _chart_order(result: MatchResult) -> Tuple[int, int]:
+    def _chart_order(result: MatchResult) -> Tuple[int, int, int]:
         movie = result.box_office_movie
-        return (movie.rank, order.get(movie.region or "", len(order)))
+        return chart_order(movie.rank, movie.region, order)
 
     unmatched = sorted(unmatched, key=_chart_order)
 
@@ -247,7 +259,8 @@ def auto_add_missing_movies(  # noqa: C901
     ignored_ids = ignore_list.get_ignored_tmdb_ids()
 
     logger.info(
-        f"Auto-adding up to {limit} of {len(unmatched)} unmatched movies to Radarr"
+        f"Auto-adding up to {max(limit - already_added, 0)} of {len(unmatched)} "
+        "unmatched movies to Radarr"
     )
 
     # Get default quality profile
@@ -283,7 +296,7 @@ def auto_add_missing_movies(  # noqa: C901
         # A lookup that answers clears the count, but if this film's add
         # then fails too, the film still extends the run of failures.
         streak = failures_in_a_row
-        if len(added_movies) >= limit:
+        if already_added + len(added_movies) >= limit:
             logger.info(
                 f"Reached the auto-add limit of {limit} movies; "
                 f"{len(unmatched) - index} more unmatched movies not considered"
@@ -294,10 +307,16 @@ def auto_add_missing_movies(  # noqa: C901
             # policy - disabled, a 0 threshold and an unknown gross all pass -
             # so the loop only logs. It runs before the TMDB lookup below, so a
             # movie under the threshold costs no Radarr request at all. A film
-            # charting in several regions is judged by its best weekend.
+            # charting in several regions is judged by its best weekend. A
+            # streaming list counts viewers, not dollars, so a film on one
+            # passes whatever it took in cinemas.
             position = _chart_position(result.box_office_movie)
             weekend_gross = _best_weekend_gross(result.box_office_movie)
-            if not _gross_allowed(weekend_gross, settings):
+            on_streaming = any(
+                is_streaming(row.get("code"))
+                for row in region_rows(result.box_office_movie)
+            )
+            if not on_streaming and not _gross_allowed(weekend_gross, settings):
                 logger.info(
                     f"Skipping '{result.box_office_movie.title}' ({position}) - "
                     f"weekend gross ${weekend_gross:,.0f} below minimum "
@@ -306,6 +325,7 @@ def auto_add_missing_movies(  # noqa: C901
                 continue
             if (
                 weekend_gross is None
+                and not on_streaming
                 and settings.boxarr_features_auto_add_min_gross_enabled
                 and settings.boxarr_features_auto_add_min_gross > 0
             ):
@@ -335,10 +355,11 @@ def auto_add_missing_movies(  # noqa: C901
             # remembered, so the next run, or another region's row of that
             # film, tries again. This comes before the checks below: a
             # library film with another IMDb id is not the charted film being
-            # already present.
+            # already present. A streaming film's id came from this very
+            # lookup, so a pick without any id is not that film either.
             if imdb_ids_conflict(
                 result.box_office_movie.imdb_id, movie_info.get("imdbId")
-            ):
+            ) or (on_streaming and not movie_info.get("imdbId")):
                 logger.warning(
                     f"Skipping '{result.box_office_movie.title}' ({position}) - "
                     f"TMDB has no film with its IMDb id "

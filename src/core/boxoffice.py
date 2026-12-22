@@ -9,7 +9,11 @@ from typing import Any, Dict, List, Optional, Tuple
 import httpx
 from bs4 import BeautifulSoup, SoupStrainer, Tag
 
-from ..utils.config import configured_box_office_regions, settings
+from ..utils.config import (
+    STREAMING_CODES,
+    configured_box_office_regions,
+    settings,
+)
 from ..utils.logger import get_logger
 from .exceptions import BoxOfficeError, BoxOfficeNoData, BoxOfficeUnknownMarket
 
@@ -198,7 +202,8 @@ def normalize_region_code(region: Optional[str]) -> str:
         BoxOfficeError: If the region is not one area code. The region
             setting can list several, comma-joined; passing it here unsplit
             would otherwise fetch ?area=DOMESTIC,DE. Non-ASCII input is
-            rejected before upper-casing, which turns "ß" into "SS".
+            rejected before upper-casing, which turns "ß" into "SS". A
+            streaming list's code is no region either.
     """
     raw = (region or "").strip()
     if not raw.isascii():
@@ -213,6 +218,11 @@ def normalize_region_code(region: Optional[str]) -> str:
         raise BoxOfficeError(
             f"Invalid Box Office Mojo region {region!r}: expected one "
             "two-letter area code, or 'domestic'"
+        )
+    if code in STREAMING_CODES:
+        raise BoxOfficeError(
+            f"Invalid Box Office Mojo region {region!r}: the code is reserved "
+            "for a streaming list"
         )
     return code
 
