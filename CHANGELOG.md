@@ -5,10 +5,10 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [2.4.1] - 2026-12-22
 
 ### Fixed
-- **An unknown region no longer shows the US & Canada chart**: Box Office Mojo answers a region code it doesn't have, such as `UK` (the United Kingdom is `GB`) or a typo, with its US & Canada chart. Boxarr has refused that chart since 2.2.0, but Mojo then changed its page headings and the check stopped working, so the films were listed a second time as that region's. The region is reported as unknown again. Correct the code, then update a week that has the wrong films to replace them. Only region codes set through the environment, `local.yaml` or the API were affected; the regions offered in Settings are all real.
+- **An unknown region no longer shows the US & Canada chart**: Box Office Mojo answers a region code it doesn't have, such as `UK` (the United Kingdom is `GB`) or a typo, with its US & Canada chart. Boxarr has refused that chart since 2.2.0, but Mojo then changed its page headings and the check stopped working, so the films were listed a second time as that region's. The region is reported as unknown again. Correct the code, then update a week that has the wrong films to replace them. Only region codes set through the environment, `local.yaml` or the API were affected; the regions offered in Settings are all real (#185).
 
 ## [2.4.0] - 2026-11-17
 
