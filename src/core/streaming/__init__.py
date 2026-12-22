@@ -26,9 +26,10 @@ logger = get_logger(__name__)
 # In the order the page shows them.
 SOURCES: Tuple[Source, ...] = (netflix.SOURCE,)
 
-# Stop asking Radarr after this many failed searches in a row: each one can
-# take the whole Radarr timeout.
-MAX_SEARCH_FAILURES = 3
+# Stop asking Radarr after this many failed searches in a row, or in one run:
+# each can take the whole Radarr timeout.
+MAX_FAILURES_IN_A_ROW = 3
+MAX_FAILURES = 6
 
 
 class LookupFailed(Exception):
@@ -50,7 +51,8 @@ class _Pages:
                 self._answers[url] = e
         answer = self._answers[url]
         if isinstance(answer, Exception):
-            raise answer
+            # Without the traceback, which would grow with every raise.
+            raise answer.with_traceback(None)
         return answer
 
 
@@ -59,48 +61,53 @@ class _Lookup:
 
     def __init__(self, radarr_service: Any):
         self._radarr = radarr_service
-        self._answers: Dict[str, List[Dict[str, Any]]] = {}
+        # A title's results, or None when Radarr could not look it up.
+        self._answers: Dict[str, Optional[List[Dict[str, Any]]]] = {}
         self._failures = 0
+        self._in_a_row = 0
 
-    def __call__(self, title: str) -> List[Dict[str, Any]]:
-        """Search for a title, twice if need be; raises LookupFailed."""
+    @property
+    def gave_up(self) -> bool:
+        return self._in_a_row >= MAX_FAILURES_IN_A_ROW or self._failures >= MAX_FAILURES
+
+    def __call__(self, title: str) -> Optional[List[Dict[str, Any]]]:
+        """Return a title's results; None when Radarr could not look it up."""
+        if title not in self._answers:
+            self._answers[title] = self._search(title)
+        return self._answers[title]
+
+    def _search(self, title: str) -> Optional[List[Dict[str, Any]]]:
         for _ in range(2):
-            if title in self._answers:
-                break
             if self.gave_up:
-                raise LookupFailed("Radarr does not answer title searches")
+                return None
             try:
                 found = self._radarr.search_movie(title) or []
             except Exception as e:
                 self._failures += 1
+                self._in_a_row += 1
                 logger.warning(f"Radarr could not look up '{title}': {e}")
             else:
-                self._failures = 0
-                self._answers[title] = [f for f in found if isinstance(f, dict)]
-        if title not in self._answers:
-            raise LookupFailed(f"Radarr could not look up '{title}'")
-        return self._answers[title]
-
-    @property
-    def gave_up(self) -> bool:
-        return self._failures >= MAX_SEARCH_FAILURES
-
-    @property
-    def problem(self) -> Optional[str]:
-        """Why Radarr's answers so far cannot be trusted, if they cannot.
-
-        Every title on these lists finds something in a working Radarr, and
-        some of it has a digital release date. Without this check a Radarr
-        whose film database is down would look like a week with nothing new.
-        """
-        films = [film for found in self._answers.values() for film in found]
-        if not self._answers:
-            return None
-        if not films:
-            return "Radarr found no film for any title"
-        if not any(digital_release(film) for film in films):
-            return "Radarr gave no digital release date for any film"
+                self._in_a_row = 0
+                return [film for film in found if isinstance(film, dict)]
         return None
+
+
+def _check(answers: Sequence[Optional[List[Dict[str, Any]]]]) -> None:
+    """Refuse a list's lookups when they are not a working Radarr's.
+
+    Every title on these lists finds something, and some of it has a digital
+    release date. Without this check, a Radarr whose film database is down
+    would look like a week with nothing new.
+
+    Raises:
+        LookupFailed: When no title could be looked up, or none found a film
+            with a digital release date
+    """
+    found = [films for films in answers if films is not None]
+    if answers and not found:
+        raise LookupFailed("Radarr does not answer title searches")
+    if found and not any(digital_release(film) for films in found for film in films):
+        raise LookupFailed("Radarr found no film with a digital release date")
 
 
 class StreamingLists:
@@ -130,11 +137,11 @@ class StreamingLists:
         self._lookup = _Lookup(radarr_service)
 
     def read(self, year: int, week: int, *, latest: bool) -> List[RegionFetch]:
-        """Read the lists for one ISO week. Never raises.
+        """Read the lists for one ISO week. A list that fails never raises.
 
         Args:
             year: ISO year
-            week: ISO week number
+            week: ISO week number; the year has to have it
             latest: Whether this is the last finished week. Sources without
                 back issues are only read for that one; for any other week
                 they are left out of the result.
@@ -145,17 +152,11 @@ class StreamingLists:
             or error
         """
         sunday = date.fromisocalendar(year, week, 7)
-        fetches = [
+        return [
             self._fetch(source, sunday)
             for source in self.sources
             if latest or source.has_history
         ]
-        problem = self._lookup.problem
-        if problem:
-            for fetch in fetches:
-                if fetch.status == STATUS_OK and fetch.listed:
-                    _fail(fetch, LookupFailed(problem))
-        return fetches
 
     def _fetch(self, source: Source, sunday: date) -> RegionFetch:
         fetch = RegionFetch(region=source.code, status=STATUS_ERROR, name=source.name)
@@ -169,42 +170,48 @@ class StreamingLists:
                 fetch.status = STATUS_NO_DATA
                 return fetch
             fetch.listed = len(chart.entries)
-            fetch.movies = self._films(source, chart)
+            answers = [self._lookup(entry.titles[0]) for entry in chart.entries]
+            fetch.movies = _films(source, chart, answers)
+            # One failed search costs its own film only, but not when that
+            # leaves nothing to show: a full list must not look like no news.
+            fetch.unchecked = answers.count(None)
+            if fetch.unchecked and (self._lookup.gave_up or not fetch.movies):
+                raise LookupFailed("Radarr does not answer title searches")
             fetch.status = STATUS_OK
         except Exception as e:
             _fail(fetch, e)
         return fetch
 
-    def _films(self, source: Source, chart: Chart) -> List[BoxOfficeMovie]:
-        """The list's new films; one failed search only costs its own film."""
-        movies: List[BoxOfficeMovie] = []
-        seen: Set[str] = set()
-        failures = 0
-        for entry in chart.entries:
-            place = f"{source.name} #{entry.rank} '{entry.titles[0]}'"
-            try:
-                results = self._lookup(entry.titles[0])
-            except LookupFailed:
-                failures += 1
-                logger.warning(f"{place} left out: Radarr could not look it up")
-                continue
-            film, why = identify(entry, chart.end, results)
-            if film is None or film["imdbId"] in seen:
-                logger.info(f"{place} left out: {why or 'listed twice'}")
-                continue
-            seen.add(film["imdbId"])
-            movies.append(
-                BoxOfficeMovie(
-                    rank=entry.rank,
-                    title=entry.titles[0],
-                    imdb_id=film["imdbId"],
-                    region=source.code,
-                    audience=_audience(source, entry),
-                )
+
+def _films(
+    source: Source,
+    chart: Chart,
+    answers: Sequence[Optional[List[Dict[str, Any]]]],
+) -> List[BoxOfficeMovie]:
+    """Return a list's new films, given Radarr's answer for each place."""
+    _check(answers)
+    movies: List[BoxOfficeMovie] = []
+    seen: Set[str] = set()
+    for entry, results in zip(chart.entries, answers):
+        place = f"{source.name} #{entry.rank} '{entry.titles[0]}'"
+        if results is None:
+            logger.warning(f"{place} left out: Radarr could not look it up")
+            continue
+        film, why = identify(entry, chart.end, results)
+        if film is None or film["imdbId"] in seen:
+            logger.info(f"{place} left out: {why or 'listed twice'}")
+            continue
+        seen.add(film["imdbId"])
+        movies.append(
+            BoxOfficeMovie(
+                rank=entry.rank,
+                title=entry.titles[0],
+                imdb_id=film["imdbId"],
+                region=source.code,
+                audience=_audience(source, entry),
             )
-        if failures and (self._lookup.gave_up or failures == len(chart.entries)):
-            raise LookupFailed("Radarr does not answer title searches")
-        return movies
+        )
+    return movies
 
 
 def _fail(fetch: RegionFetch, error: Exception) -> None:

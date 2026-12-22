@@ -6,6 +6,7 @@ old films that share a title with new ones, specials, and films without an
 IMDb id or a digital release date.
 """
 
+import gzip
 import json
 import threading
 from datetime import date, timedelta
@@ -38,6 +39,7 @@ FIXTURES = Path(__file__).parent.parent / "fixtures" / "streaming"
 NETFLIX = (FIXTURES / "netflix_weeks.tsv").read_text(encoding="utf-8")
 LOOKUP = json.loads((FIXTURES / "radarr_lookup.json").read_text(encoding="utf-8"))
 TODAY = date(2026, 12, 16)
+ABC = "ABCDEFGHIJKLMNOPQRST"
 
 
 class FakeRadarr:
@@ -96,13 +98,15 @@ class TestFilmRule:
         [
             (50, "Dr. Seuss' The Grinch", ["Bad Day", "In a Holidaze"]),
             (41, "Ice Age", ["Animals", "Doing Life"]),
+            # Radarr's Collision Course is 16 minutes longer than Netflix's.
+            (45, None, ["Collision Course", "My Best Friend"]),
         ],
     )
     def test_old_films_on_the_list_are_left_out(self, week, old, new):
         radarr = FakeRadarr()
         fetch = netflix_lists(radarr).read(2026, week, latest=False)[0]
         assert fetch.status == STATUS_OK
-        assert old in radarr.searches
+        assert old is None or old in radarr.searches
         assert [m.title for m in fetch.movies] == new
         for movie in fetch.movies:
             (match,) = [
@@ -170,12 +174,45 @@ class TestFilmRule:
         found, why = identify(Entry(1, ("Night Train",)), date(2026, 12, 13), results)
         assert (found, why) == (None, "not a new film")
 
-    @pytest.mark.parametrize("key", ["imdbId", "digitalRelease", "runtime", "year"])
-    def test_radarr_leaves_out_what_it_does_not_know(self, key):
+    @pytest.mark.parametrize(
+        "key, found",
+        [("imdbId", 0), ("digitalRelease", 0), ("year", 0), ("runtime", 1)],
+    )
+    def test_radarr_leaves_out_what_it_does_not_know(self, key, found):
         result = film()
         del result[key]
-        found, _ = identify(Entry(1, ("Night Train",)), date(2026, 12, 13), [result])
-        assert (found is result) is (key in ("runtime", "year"))
+        picked, _ = identify(Entry(1, ("Night Train",)), date(2026, 12, 13), [result])
+        assert (picked is result) is bool(found)
+
+    def test_an_old_film_with_a_new_digital_date_is_still_old(self):
+        """Nielsen listed the 1998 film for the week to 13 September 2026."""
+        old = [f for f in LOOKUP["Practical Magic"] if f.get("year") == 1998]
+        assert [f["digitalRelease"][:10] for f in old] == ["2026-08-01"]
+        found, why = identify(
+            Entry(8, ("Practical Magic",)), date(2026, 9, 13), LOOKUP["Practical Magic"]
+        )
+        assert (found, why) == (None, "not a new film")
+
+    @pytest.mark.parametrize("year, new", [(2026, True), (2025, True), (2024, False)])
+    def test_the_films_year_and_its_digital_date(self, year, new):
+        results = [film(year=year)]
+        found, _ = identify(Entry(1, ("Night Train",)), date(2026, 12, 13), results)
+        assert (found is not None) is new
+
+    @pytest.mark.parametrize(
+        "listed, known, taken",
+        [(107, 163, False), (107, 128, False), (106, 122, True), (107, 0, True)],
+    )
+    def test_a_film_of_another_length_is_another_film(self, listed, known, taken):
+        """The right film can be the one Radarr has no date for yet."""
+        entry = Entry(1, ("Night Train",), runtime=listed)
+        found, _ = identify(entry, date(2026, 12, 13), [film(runtime=known)])
+        assert (found is not None) is taken
+
+    @pytest.mark.parametrize("title", ["Avgrunden", "The Abyss"])
+    def test_either_of_radarrs_titles_may_match(self, title):
+        results = [film(title="The Abyss", originalTitle="Avgrunden")]
+        assert identify(Entry(1, (title,)), date(2026, 12, 13), results)[0]
 
     @pytest.mark.parametrize("runtime", [0, None, 40])
     def test_an_unknown_length_does_not_count_against_a_film(self, runtime):
@@ -302,6 +339,63 @@ class TestNetflixFile:
         assert fetch.movies == []
         assert fetch.error
         assert fetch.failed_at is None
+
+    def test_a_file_without_the_other_film_list_fails(self):
+        """Ten more English rows do not make up for ten missing others."""
+        lines = NETFLIX.splitlines(keepends=True)
+        english = [x for x in lines if x.startswith("2026-12-13\tFilms (English)")]
+        rest = [x for x in lines if not x.startswith("2026-12-13\tFilms (Non-")]
+        with pytest.raises(LayoutChanged, match="no complete film list"):
+            self.read(text="".join(rest + english))
+
+    def test_a_third_film_list_fails(self):
+        extra = "2026-12-13\tFilms (Hindi)\t1\tX\tN/A\t10\t1.0\t10\t1\n"
+        with pytest.raises(LayoutChanged, match="other film lists"):
+            self.read(text=NETFLIX + extra)
+
+    @pytest.mark.parametrize(
+        "change",
+        [
+            lambda views, hours: str(int(views) // 1000),
+            lambda views, hours: hours,
+        ],
+        ids=["thousands", "hours"],
+    )
+    def test_views_counted_in_another_way_fail(self, change):
+        lines = []
+        for line in NETFLIX.splitlines():
+            cells = line.split("\t")
+            if cells[7].isdigit():
+                cells[7] = change(cells[7], cells[5])
+            lines.append("\t".join(cells))
+        with pytest.raises(LayoutChanged, match="counts views in another way"):
+            self.read(text="\n".join(lines))
+
+    @pytest.mark.parametrize("sunday", [date(2026, 12, 6), date(2025, 6, 1)])
+    def test_a_past_week_missing_from_the_file_fails(self, sunday):
+        """Never the list of the week before it, nor "no list"."""
+        with pytest.raises(LayoutChanged):
+            self.read(sunday)
+
+    def test_the_first_week_with_views(self):
+        text = NETFLIX.replace("2026-12-13", "2023-06-18")
+        assert self.read(date(2023, 6, 18), text).entries[0].titles == ("Bad Day",)
+
+    @pytest.mark.parametrize("views, listed", [(10_000_000, 3), (9_999_999, 2)])
+    def test_ten_million_views_are_enough(self, views, listed):
+        text = NETFLIX.replace("\t11500000\t", f"\t{views}\t")
+        text = text.replace("\t20500000\t1.7833", "\t17833000\t1.7833")
+        assert len(self.read(text=text).entries) == listed
+
+    @pytest.mark.parametrize("title", ['"Bad Day', '"Bad" Day', '"Bad Day"'])
+    def test_quotes_belong_to_the_title(self, title):
+        chart = self.read(text=NETFLIX.replace("Bad Day", title))
+        assert chart.entries[0].titles == (title,)
+        assert len(chart.entries) == 3
+
+    def test_a_film_without_a_title_fails(self):
+        with pytest.raises(LayoutChanged, match="unreadable film"):
+            self.read(text=NETFLIX.replace("Bad Day", " "))
 
     @pytest.mark.parametrize("text", ["", "<!DOCTYPE html><html></html>", "week\n"])
     def test_something_else_than_the_file_fails(self, text):
@@ -452,7 +546,8 @@ class TestReadingTheLists:
 
         lists = StreamingLists(FakeRadarr(), TODAY, sources=[netflix.SOURCE], get=get)
         for week in (50, 45):
-            assert lists.read(2026, week, latest=False)[0].status == STATUS_ERROR
+            fetch = lists.read(2026, week, latest=False)[0]
+            assert (fetch.status, fetch.error) == (STATUS_ERROR, "no route")
         assert len(calls) == 1
 
     def test_the_registry(self):
@@ -475,6 +570,7 @@ class TestRadarrFailing:
         assert radarr.searches == ["One", "One", "Two"]
         assert fetch.status == STATUS_OK
         assert [m.title for m in fetch.movies] == ["Two"]
+        assert fetch.unchecked == fetch.to_status()["unchecked"] == 1
 
     def test_a_search_that_works_the_second_time(self):
         class Flaky(FakeRadarr):
@@ -488,6 +584,57 @@ class TestRadarrFailing:
             Flaky({"One": [film("One")]}), TODAY, sources=[source(chart=weekly("One"))]
         )
         assert len(lists.read(2026, 50, latest=True)[0].movies) == 1
+
+    def test_a_failed_search_must_not_look_like_no_news(self):
+        answers = {"One": self.DOWN, "Fury": LOOKUP["Fury"]}
+        _, fetch = self.read(answers, "One", "Fury")
+        assert (fetch.status, fetch.failed_at) == (STATUS_ERROR, FAILED_AT_RADARR)
+
+    def test_one_bad_title_does_not_spoil_the_other_weeks(self):
+        """Neighbouring weeks list the same films."""
+        radarr = FakeRadarr(
+            {"One": self.DOWN, "Two": [film("Two")], "Three": [film("Three")]}
+        )
+        by_week = {
+            50: weekly("Two", "One"),
+            49: weekly("One", "Three", end=date(2026, 12, 6)),
+            48: weekly("Three", "One", end=date(2026, 11, 29)),
+        }
+        lists = StreamingLists(
+            radarr,
+            date(2026, 12, 16),
+            sources=[
+                source(
+                    chart=lambda sunday, today: by_week[sunday.isocalendar()[1]],
+                    has_history=True,
+                    max_age_days=0,
+                )
+            ],
+        )
+        radarr.answers["Three"][0]["digitalRelease"] = "2026-11-20T00:00:00Z"
+        for week in by_week:
+            (fetch,) = lists.read(2026, week, latest=False)
+            assert (fetch.status, len(fetch.movies)) == (STATUS_OK, 1), week
+        assert radarr.searches == ["Two", "One", "One", "Three"]
+
+    def test_failures_between_good_answers_do_not_stop_the_searches(self):
+        answers = {t: [film(t, imdb=f"tt{t}")] for t in "BDF"}
+        answers.update({t: self.DOWN for t in "AC"})
+        radarr, fetch = self.read(answers, *"ABCDF")
+        assert (fetch.status, fetch.unchecked) == (STATUS_OK, 2)
+        assert [m.title for m in fetch.movies] == ["B", "D", "F"]
+
+    def test_a_radarr_that_keeps_failing_is_given_up(self):
+        """Every other search failing would otherwise take hours."""
+        answers = {t: self.DOWN if i % 2 else [film(t)] for i, t in enumerate(ABC)}
+        radarr, fetch = self.read(answers, *ABC)
+        assert (fetch.status, fetch.failed_at) == (STATUS_ERROR, FAILED_AT_RADARR)
+        assert sum(answers[t] is self.DOWN for t in radarr.searches) == 6
+
+    @pytest.mark.parametrize("junk", [None, "text", 7, ["list"]])
+    def test_junk_among_the_results(self, junk):
+        _, fetch = self.read({"One": [junk, film("One")]}, "One")
+        assert len(fetch.movies) == 1
 
     @pytest.mark.parametrize("titles", [("One",), ("One", "Two", "Three", "Four")])
     def test_no_search_working_is_a_failure(self, titles):
@@ -527,33 +674,57 @@ class TestRadarrFailing:
         assert (fetch.status, fetch.movies) == (STATUS_ERROR, [])
         assert fetch.failed_at == FAILED_AT_RADARR
 
+    def test_each_list_is_judged_by_its_own_answers(self):
+        """A good first list does not vouch for a Radarr that broke since."""
+        radarr = FakeRadarr({"One": [film("One")]})
+        sources = [source("XA", weekly("One")), source("XB", weekly("Two", "Three"))]
+        fetches = StreamingLists(radarr, TODAY, sources=sources).read(
+            2026, 50, latest=True
+        )
+        assert [f.status for f in fetches] == [STATUS_OK, STATUS_ERROR]
+
+
+PAGE = "\ufeffCaf\u00e9"
+GZIP = {"Content-Encoding": "gzip"}
+# path: status, headers, body
+PAGES = {
+    "/ok": (200, {}, PAGE.encode()),
+    "/moved": (302, {"Location": "/ok"}, b""),
+    "/loop": (302, {"Location": "/loop"}, b""),
+    "/missing": (404, {}, b"Not found"),
+    "/gzip": (200, GZIP, gzip.compress(PAGE.encode())),
+    "/half": (200, GZIP, gzip.compress(PAGE.encode() * 1000)[:-20]),
+    "/bomb": (200, GZIP, gzip.compress(b"0" * 5_000_000)),
+    "/packed-twice": (200, {"Content-Encoding": "gzip, gzip"}, b"x"),
+    "/brotli": (200, {"Content-Encoding": "br"}, b"x"),
+    "/latin": (200, {"Content-Type": "text/plain; charset=latin-1"}, b"Caf\xe9"),
+    "/odd": (200, {"Content-Type": "text/plain; charset=klingon"}, PAGE.encode()),
+    "/broken": (200, {}, b"Caf\xe9"),
+    "/big": (200, {}, b"x" * 1_000_000),
+}
+
 
 @pytest.fixture
 def site():
-    """A local web server: /ok, /drip, /big, /missing and /moved."""
+    """A local web server for PAGES, /drip and /silent."""
 
     class Handler(BaseHTTPRequestHandler):
         seen = []
 
         def do_GET(self):
             Handler.seen.append(self.headers.get("User-Agent"))
-            if self.path == "/moved":
-                self.send_response(302)
-                self.send_header("Location", "/ok")
-                self.end_headers()
+            if self.path == "/silent":
+                stop.wait(5)
                 return
-            self.send_response(404 if self.path == "/missing" else 200)
-            self.send_header("Content-Type", "text/plain")
+            status, headers, body = PAGES.get(self.path, (200, {}, b""))
+            self.send_response(status)
+            for name, value in headers.items():
+                self.send_header(name, value)
             self.end_headers()
             try:
-                if self.path == "/drip":
-                    while not stop.wait(0.05):
-                        self.wfile.write(b".")
-                elif self.path == "/big":
-                    for _ in range(100):
-                        self.wfile.write(b"x" * 10_000)
-                else:
-                    self.wfile.write("\ufeffCaf\u00e9".encode())
+                self.wfile.write(body)
+                while self.path == "/drip" and not stop.wait(0.05):
+                    self.wfile.write(b".")
             except OSError:
                 pass  # the client hung up, as it should
 
@@ -563,7 +734,7 @@ def site():
     stop = threading.Event()
     server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
     server.daemon_threads = True
-    threading.Thread(target=server.serve_forever, daemon=True).start()
+    threading.Thread(target=server.serve_forever, args=(0.02,), daemon=True).start()
     yield f"http://127.0.0.1:{server.server_port}", Handler.seen
     stop.set()
     server.shutdown()
@@ -571,7 +742,7 @@ def site():
 
 
 class TestDownload:
-    @pytest.mark.parametrize("path", ["/ok", "/moved"])
+    @pytest.mark.parametrize("path", ["/ok", "/moved", "/gzip", "/latin", "/odd"])
     def test_reads_a_page_under_boxarrs_own_name(self, site, path):
         url, seen = site
         assert download.http_get(url + path) == "Caf\u00e9"
@@ -581,12 +752,56 @@ class TestDownload:
         with pytest.raises(httpx.HTTPStatusError):
             download.http_get(site[0] + "/missing")
 
+    @pytest.mark.parametrize(
+        "path, why",
+        [
+            ("/half", "ended early"),
+            ("/packed-twice", "is packed as"),
+            ("/brotli", "is packed as"),
+            ("/loop", "redirects more than 3 times"),
+        ],
+    )
+    def test_an_answer_boxarr_cannot_use_fails(self, site, path, why):
+        with pytest.raises(download.DownloadFailed, match=why):
+            download.http_get(site[0] + path)
+
+    def test_text_in_another_encoding_fails(self, site):
+        """Rather than give titles that match nothing."""
+        with pytest.raises(UnicodeDecodeError):
+            download.http_get(site[0] + "/broken")
+
+    def test_a_redirect_away_from_https_fails(self, monkeypatch):
+        asked = []
+
+        def answer(request):
+            asked.append(str(request.url))
+            return httpx.Response(302, headers={"Location": "http://site.test/list"})
+
+        client = httpx.Client
+        monkeypatch.setattr(
+            download.httpx,
+            "Client",
+            lambda **kwargs: client(transport=httpx.MockTransport(answer), **kwargs),
+        )
+        with pytest.raises(download.DownloadFailed, match="away from https"):
+            download.http_get("https://site.test/list")
+        assert asked == ["https://site.test/list"]
+
+    def test_the_time_limits(self):
+        assert (download.MAX_SECONDS, download.STALL_SECONDS) == (30, 10)
+
     def test_a_page_that_trickles_in_is_cut_off(self, site, monkeypatch):
         monkeypatch.setattr(download, "MAX_SECONDS", 0.3)
         with pytest.raises(download.DownloadFailed, match="took over"):
             download.http_get(site[0] + "/drip")
 
-    def test_a_page_that_is_too_large_is_cut_off(self, site, monkeypatch):
-        monkeypatch.setattr(download, "MAX_BYTES", 50_000)
-        with pytest.raises(download.DownloadFailed, match="over 50,000 bytes"):
-            download.http_get(site[0] + "/big")
+    def test_a_site_that_never_answers_is_cut_off(self, site, monkeypatch):
+        monkeypatch.setattr(download, "STALL_SECONDS", 0.2)
+        with pytest.raises(httpx.ReadTimeout):
+            download.http_get(site[0] + "/silent")
+
+    @pytest.mark.parametrize("path", ["/big", "/bomb"])
+    def test_a_page_that_is_too_large_is_cut_off(self, site, monkeypatch, path):
+        monkeypatch.setattr(download, "MAX_BYTES", 500_000)
+        with pytest.raises(download.DownloadFailed, match="over 500,000 bytes"):
+            download.http_get(site[0] + path)

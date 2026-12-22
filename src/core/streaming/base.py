@@ -10,8 +10,11 @@ from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 NEW_FOR_DAYS = 90
 # Anything shorter is a special, a trailer or a short.
 MIN_RUNTIME_MINUTES = 40
-# How far a source's running time may be from Radarr's for the same film.
-RUNTIME_SLACK_MINUTES = 5
+# How far the running times of a source and of Radarr may be apart for one
+# film: they can count another cut of it, by up to 16 minutes so far.
+RUNTIME_LIMIT_MINUTES = 20
+# How close they have to be to choose between two new films of one title.
+RUNTIME_MATCH_MINUTES = 5
 
 # Fetches a page as text.
 Get = Callable[[str], str]
@@ -97,14 +100,24 @@ def digital_release(film: Dict[str, Any]) -> Optional[date]:
 
 def _is_new(film: Dict[str, Any], entry: Entry, end: date) -> bool:
     released = digital_release(film)
+    year = film.get("year") or 0
+    runtime = film.get("runtime") or 0  # 0: Radarr does not know it
     return bool(
         film.get("imdbId")
         and released is not None
         and 0 <= (end - released).days <= NEW_FOR_DAYS
-        # Radarr gives 0 for a length it does not know.
-        and not 0 < (film.get("runtime") or 0) < MIN_RUNTIME_MINUTES
-        and entry.year in (None, film.get("year"))
+        # Radarr can date an old film's latest digital release: Practical Magic
+        # (1998) has one in August 2026.
+        and released.year - year <= 1
+        and not 0 < runtime < MIN_RUNTIME_MINUTES
+        and _runtimes_agree(runtime, entry.runtime, RUNTIME_LIMIT_MINUTES)
+        and entry.year in (None, year)
     )
+
+
+def _runtimes_agree(first: Optional[int], second: Optional[int], limit: int) -> bool:
+    """Whether two running times fit one film; an unknown one always does."""
+    return not first or not second or abs(first - second) <= limit
 
 
 def identify(
@@ -114,8 +127,9 @@ def identify(
 
     The lists print a title and little else, and old films share titles with
     new ones. So the whole title has to match, and the film must have come out
-    digitally in the NEW_FOR_DAYS before the list's last day; when that leaves
-    two films, the running time decides, and without one neither is taken.
+    digitally in the NEW_FOR_DAYS before the list's last day, about as long as
+    the source says. When that leaves two films, the closer running time
+    decides, and without one neither is taken.
 
     Args:
         entry: The place
@@ -152,7 +166,8 @@ def identify(
         new = {
             imdb_id: film
             for imdb_id, film in new.items()
-            if abs((film.get("runtime") or 0) - entry.runtime) <= RUNTIME_SLACK_MINUTES
+            if film.get("runtime")
+            and _runtimes_agree(film["runtime"], entry.runtime, RUNTIME_MATCH_MINUTES)
         }
         if not new:
             return None, "several new films of that title, none of that length"
