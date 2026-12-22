@@ -40,6 +40,10 @@ STATUS_NO_DATA = "no_data"
 STATUS_ERROR = "error"
 STATUS_STALE = "stale"
 
+# RegionFetch.failed_at of a streaming list that was read, but whose films
+# Radarr could not look up.
+FAILED_AT_RADARR = "radarr"
+
 # Pause between two markets' chart requests, to stay polite to Mojo.
 REGION_PAUSE_SECONDS = 1.0
 
@@ -66,6 +70,16 @@ class RegionFetch:
     exception: Optional[BaseException] = field(default=None, repr=False, compare=False)
     # For a stale market: when the carried-over rows were fetched.
     carried_from: Optional[str] = None
+    # The rest is for streaming lists only (src.core.streaming). ``region``
+    # holds the source's code and ``name`` its name; ``listed`` counts the
+    # places read, so a list with nothing new differs from an unread one, and
+    # ``unchecked`` those of them Radarr could not look up.
+    name: Optional[str] = None
+    listed: int = 0
+    unchecked: int = 0
+    # Those places as rows without an IMDb id. Not stored.
+    unnamed: List[BoxOfficeMovie] = field(default_factory=list, repr=False)
+    failed_at: Optional[str] = None
 
     @property
     def has_rows(self) -> bool:
@@ -91,6 +105,13 @@ class RegionFetch:
             entry["error"] = self.error
         if self.carried_from:
             entry["carried_from"] = self.carried_from
+        if self.name:
+            entry["name"] = self.name
+            entry["listed"] = self.listed
+            if self.unchecked:
+                entry["unchecked"] = self.unchecked
+            if self.failed_at:
+                entry["failed_at"] = self.failed_at
         return entry
 
 

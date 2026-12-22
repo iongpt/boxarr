@@ -353,6 +353,9 @@ class BoxOfficeMovie:
     # in configured order - {code, title, rank, weekend_gross, total_gross,
     # weeks, theaters}. Empty for a single chart row.
     regions: List[Dict[str, Any]] = field(default_factory=list)
+    # A streaming list's own number: {count, unit} and perhaps {services}.
+    # None for a cinema chart, and for a list that is only an order.
+    audience: Optional[Dict[str, Any]] = None
 
     def to_dict(self) -> Dict:
         """Convert to dictionary."""
