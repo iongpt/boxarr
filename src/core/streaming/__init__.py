@@ -30,6 +30,16 @@ SOURCES: Tuple[Source, ...] = (netflix.SOURCE,)
 # each can take the whole Radarr timeout.
 MAX_FAILURES_IN_A_ROW = 3
 MAX_FAILURES = 6
+# Answers without a single digital release date are a fault from this many
+# titles on. A shorter list can be one film too new to have a date yet.
+MIN_TITLES_FOR_DATES = 3
+# A list this much older than the week is no late one: its page has stopped,
+# or shows new lists in another place.
+MAX_SILENT_DAYS = 35
+
+
+class NoNewList(Exception):
+    """A source still has the list it had weeks ago."""
 
 
 class LookupFailed(Exception):
@@ -95,18 +105,22 @@ class _Lookup:
 def _check(answers: Sequence[Optional[List[Dict[str, Any]]]]) -> None:
     """Refuse a list's lookups when they are not a working Radarr's.
 
-    Every title on these lists finds something, and some of it has a digital
-    release date. Without this check, a Radarr whose film database is down
-    would look like a week with nothing new.
+    Every title on these lists finds something, and in any few of them some of
+    it has a digital release date. Without this check, a Radarr whose film
+    database is down would look like a week with nothing new.
 
     Raises:
-        LookupFailed: When no title could be looked up, or none found a film
-            with a digital release date
+        LookupFailed: When no title could be looked up, none found a film, or
+            none of MIN_TITLES_FOR_DATES found one with a digital release date
     """
     found = [films for films in answers if films is not None]
     if answers and not found:
         raise LookupFailed("Radarr does not answer title searches")
-    if found and not any(digital_release(film) for films in found for film in films):
+    if found and not any(found):
+        raise LookupFailed("Radarr finds no film for any title")
+    if len(found) >= MIN_TITLES_FOR_DATES and not any(
+        digital_release(film) for films in found for film in films
+    ):
         raise LookupFailed("Radarr found no film with a digital release date")
 
 
@@ -165,6 +179,8 @@ class StreamingLists:
             if chart is not None:
                 fetch.weekend_start = chart.start.isoformat() if chart.start else None
                 fetch.weekend_end = chart.end.isoformat()
+                if (sunday - chart.end).days > MAX_SILENT_DAYS:
+                    raise NoNewList(f"no new list since the one to {chart.end}")
             if chart is None or not _covers(source, chart, sunday):
                 logger.info(f"{source.name} has no list for the week to {sunday}")
                 fetch.status = STATUS_NO_DATA
@@ -172,9 +188,14 @@ class StreamingLists:
             fetch.listed = len(chart.entries)
             answers = [self._lookup(entry.titles[0]) for entry in chart.entries]
             fetch.movies = _films(source, chart, answers)
+            fetch.unnamed = [
+                _row(source, entry)
+                for entry, films in zip(chart.entries, answers)
+                if films is None
+            ]
             # One failed search costs its own film only, but not when that
             # leaves nothing to show: a full list must not look like no news.
-            fetch.unchecked = answers.count(None)
+            fetch.unchecked = len(fetch.unnamed)
             if fetch.unchecked and (self._lookup.gave_up or not fetch.movies):
                 raise LookupFailed("Radarr does not answer title searches")
             fetch.status = STATUS_OK
@@ -202,16 +223,19 @@ def _films(
             logger.info(f"{place} left out: {why or 'listed twice'}")
             continue
         seen.add(film["imdbId"])
-        movies.append(
-            BoxOfficeMovie(
-                rank=entry.rank,
-                title=entry.titles[0],
-                imdb_id=film["imdbId"],
-                region=source.code,
-                audience=_audience(source, entry),
-            )
-        )
+        movies.append(_row(source, entry, film["imdbId"]))
     return movies
+
+
+def _row(source: Source, entry: Entry, imdb_id: Optional[str] = None) -> BoxOfficeMovie:
+    """One place of a list as a chart row."""
+    return BoxOfficeMovie(
+        rank=entry.rank,
+        title=entry.titles[0],
+        imdb_id=imdb_id,
+        region=source.code,
+        audience=_audience(source, entry),
+    )
 
 
 def _fail(fetch: RegionFetch, error: Exception) -> None:

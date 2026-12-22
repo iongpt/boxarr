@@ -107,8 +107,9 @@ def _is_new(film: Dict[str, Any], entry: Entry, end: date) -> bool:
         and released is not None
         and 0 <= (end - released).days <= NEW_FOR_DAYS
         # Radarr can date an old film's latest digital release: Practical Magic
-        # (1998) has one in August 2026.
-        and released.year - year <= 1
+        # (1998) has one in August 2026. And it can date a film before its own
+        # year by mistake: Hocus-pocus (2027) has December 2025.
+        and 0 <= released.year - year <= 1
         and not 0 < runtime < MIN_RUNTIME_MINUTES
         and _runtimes_agree(runtime, entry.runtime, RUNTIME_LIMIT_MINUTES)
         and entry.year in (None, year)

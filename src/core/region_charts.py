@@ -77,6 +77,8 @@ class RegionFetch:
     name: Optional[str] = None
     listed: int = 0
     unchecked: int = 0
+    # Those places as rows without an IMDb id. Not stored.
+    unnamed: List[BoxOfficeMovie] = field(default_factory=list, repr=False)
     failed_at: Optional[str] = None
 
     @property

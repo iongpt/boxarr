@@ -198,6 +198,12 @@
 "Grand Theft Auto VI: An Extended Look": [
   {"title": "Grand Theft Auto VI: An Extended Look", "originalTitle": "Grand Theft Auto VI: An Extended Look", "year": 2026, "runtime": 27, "imdbId": "tt43749709", "tmdbId": 1744462, "digitalRelease": "2026-08-27T00:00:00Z"}
 ],
+"Hocus Pocus": [
+  {"title": "Hocus Pocus", "originalTitle": "Hocus Pocus", "year": 1993, "runtime": 96, "imdbId": "tt0107120", "tmdbId": 10439, "digitalRelease": "2001-01-05T00:00:00Z"},
+  {"title": "Hocus Pocus 2", "originalTitle": "Hocus Pocus 2", "year": 2022, "runtime": 104, "imdbId": "tt11909878", "tmdbId": 642885, "digitalRelease": "2022-09-30T00:00:00Z"},
+  {"title": "Hocus Pocus", "originalTitle": "\u4eba\u5687\u9b3c", "year": 1984, "runtime": 93, "imdbId": "tt0087993", "tmdbId": 181870},
+  {"title": "Hocus-pocus", "originalTitle": "\u010c\u00e1ry-m\u00e1ry", "year": 2027, "runtime": 101, "imdbId": "tt39277965", "tmdbId": 1549037, "digitalRelease": "2025-12-24T00:00:00Z"}
+],
 "Ice Age": [
   {"title": "Ice Age", "originalTitle": "Ice Age", "year": 2002, "runtime": 81, "imdbId": "tt0268380", "tmdbId": 425, "digitalRelease": "2005-04-22T00:00:00Z"},
   {"title": "Ice Age: Continental Drift", "originalTitle": "Ice Age: Continental Drift", "year": 2012, "runtime": 88, "imdbId": "tt1667889", "tmdbId": 57800, "digitalRelease": "2026-11-27T00:00:00Z"},

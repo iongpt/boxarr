@@ -193,7 +193,18 @@ class TestFilmRule:
         )
         assert (found, why) == (None, "not a new film")
 
-    @pytest.mark.parametrize("year, new", [(2026, True), (2025, True), (2024, False)])
+    def test_a_film_dated_before_its_own_year_is_not_new(self):
+        """Radarr dates a film of March 2027 to December 2025, by mistake."""
+        future = LOOKUP["Hocus Pocus"][3]
+        assert (future["year"], future["digitalRelease"][:4]) == (2027, "2025")
+        found, why = identify(
+            Entry(5, ("Hocus Pocus",)), date(2026, 1, 4), LOOKUP["Hocus Pocus"]
+        )
+        assert (found, why) == (None, "not a new film")
+
+    @pytest.mark.parametrize(
+        "year, new", [(2027, False), (2026, True), (2025, True), (2024, False)]
+    )
     def test_the_films_year_and_its_digital_date(self, year, new):
         results = [film(year=year)]
         found, _ = identify(Entry(1, ("Night Train",)), date(2026, 12, 13), results)
@@ -237,6 +248,29 @@ class TestFilmRule:
         assert pick(None) is None
         assert pick(118) is second
         assert pick(107) is None
+
+    @pytest.mark.parametrize(
+        "lengths, taken",
+        [
+            ((100, 118), "tt1"),
+            ((95, 107), None),  # neither is close enough
+            ((96, 107), "tt1"),
+            ((106, 118), "tt1"),
+            ((100, 103), None),  # both are
+            ((118, None), None),
+            ((118, 0), None),
+        ],
+    )
+    def test_the_closer_length_decides_between_two_films(self, lengths, taken):
+        """Each of these films alone could be the listed one of 101 minutes."""
+        entry, end = Entry(1, ("Night Train",), runtime=101), date(2026, 12, 13)
+        films = [
+            film(imdb=f"tt{i}", runtime=runtime) for i, runtime in enumerate(lengths, 1)
+        ]
+        assert all(identify(entry, end, [one])[0] for one in films)
+        found, why = identify(entry, end, films)
+        assert (found and found["imdbId"]) == taken
+        assert ("several new films" in why) is (taken is None)
 
     def test_one_film_found_twice_is_one_film(self):
         entry = Entry(1, ("Night Train",))
@@ -474,6 +508,9 @@ class TestReadingTheLists:
             (14, 7, STATUS_NO_DATA),
             (14, 14, STATUS_OK),
             (21, 14, STATUS_NO_DATA),
+            (35, 14, STATUS_NO_DATA),
+            (35, 35, STATUS_OK),
+            (42, 14, STATUS_ERROR),
             (-7, 7, STATUS_NO_DATA),
         ],
     )
@@ -488,6 +525,8 @@ class TestReadingTheLists:
         assert fetch.status == status
         assert fetch.weekend_end == end.isoformat()
         assert bool(radarr.searches) is (status == STATUS_OK)
+        # A page that stopped for good must not stay a quiet "no new list".
+        assert ("no new list since" in (fetch.error or "")) is (age == 42)
 
     def test_a_list_as_it_is_today_is_never_old(self):
         chart = Chart(end=TODAY, entries=[Entry(1, ("Night Train",))])
@@ -571,6 +610,9 @@ class TestRadarrFailing:
         assert fetch.status == STATUS_OK
         assert [m.title for m in fetch.movies] == ["Two"]
         assert fetch.unchecked == fetch.to_status()["unchecked"] == 1
+        assert [(m.rank, m.title, m.imdb_id) for m in fetch.unnamed] == [
+            (1, "One", None)
+        ]
 
     def test_a_search_that_works_the_second_time(self):
         class Flaky(FakeRadarr):
@@ -665,14 +707,21 @@ class TestRadarrFailing:
         [
             {},
             {"One": None},
-            {"One": [film("One", digitalRelease=None)]},
+            {t: [film(t, digitalRelease=None)] for t in ("One", "Two", "Three")},
         ],
     )
     def test_answers_no_working_radarr_gives(self, answers):
         """An empty or undated answer to every title is a fault, not a quiet week."""
-        _, fetch = self.read(answers, "One", "Two")
+        _, fetch = self.read(answers, "One", "Two", "Three")
         assert (fetch.status, fetch.movies) == (STATUS_ERROR, [])
         assert fetch.failed_at == FAILED_AT_RADARR
+
+    @pytest.mark.parametrize("titles", [("One",), ("One", "Two")])
+    def test_a_short_list_can_be_all_too_new_for_a_date(self, titles):
+        """A third of Netflix's weeks have one film with enough views."""
+        answers = {t: [film(t, digitalRelease=None)] for t in titles}
+        _, fetch = self.read(answers, *titles)
+        assert (fetch.status, fetch.movies) == (STATUS_OK, [])
 
     def test_each_list_is_judged_by_its_own_answers(self):
         """A good first list does not vouch for a Radarr that broke since."""
