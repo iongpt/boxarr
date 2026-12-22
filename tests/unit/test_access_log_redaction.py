@@ -8,7 +8,8 @@ before the line is written.
 """
 
 import logging
-from typing import Optional
+from typing import Any, Dict, Optional
+from urllib.parse import unquote
 
 import pytest
 from uvicorn.logging import AccessFormatter
@@ -29,9 +30,19 @@ FAKE_WIDGET = "bxw_FAKEwidgetTOKEN_0123456789"
 FAKE_SECRET = "not-a-real-secret-1234"
 
 
+def _scope(path: str, query: bytes = b"") -> Dict[str, Any]:
+    """The part of a request scope uvicorn logs the target from, for ``path``
+    as sent. Its protocols always set both paths: up to 0.54 it logs ``path``
+    quoted again, from 0.55 on ``raw_path``."""
+    return {
+        "path": unquote(path),
+        "raw_path": path.encode("ascii"),
+        "query_string": query,
+    }
+
+
 def _uvicorn_record(path: str, query: bytes = b"") -> logging.LogRecord:
     """A record exactly as uvicorn's HTTP protocols log a request."""
-    scope = {"path": path, "query_string": query}
     return logging.LogRecord(
         name="uvicorn.access",
         level=logging.INFO,
@@ -41,7 +52,7 @@ def _uvicorn_record(path: str, query: bytes = b"") -> logging.LogRecord:
         args=(
             "192.0.2.7:51000",
             "GET",
-            get_path_with_query_string(scope),  # type: ignore[arg-type]
+            get_path_with_query_string(_scope(path, query)),  # type: ignore[arg-type]
             "1.1",
             200,
         ),
@@ -212,7 +223,6 @@ def test_redact_secrets_names_what_it_keeps():
 
 def _websocket_record(path: str, query: bytes = b"") -> logging.LogRecord:
     """A refused WebSocket handshake, as uvicorn logs it on uvicorn.error."""
-    scope = {"path": path, "query_string": query}
     return logging.LogRecord(
         name="uvicorn.error",
         level=logging.INFO,
@@ -221,7 +231,7 @@ def _websocket_record(path: str, query: bytes = b"") -> logging.LogRecord:
         msg='%s - "WebSocket %s" 403',
         args=(
             "192.0.2.7:51000",
-            get_path_with_query_string(scope),  # type: ignore[arg-type]
+            get_path_with_query_string(_scope(path, query)),  # type: ignore[arg-type]
         ),
         exc_info=None,
     )
@@ -314,10 +324,7 @@ def test_the_attached_filters_redact_a_logged_line(restored_logging):
     access.propagate = False
     access.addHandler(handler)
     try:
-        scope = {
-            "path": "/api/widget",
-            "query_string": f"apikey={FAKE_SECRET}".encode(),
-        }
+        scope = _scope("/api/widget", f"apikey={FAKE_SECRET}".encode())
         access.info(
             '%s - "%s %s HTTP/%s" %d',
             "192.0.2.7:51000",
