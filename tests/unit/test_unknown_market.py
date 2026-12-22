@@ -1,13 +1,18 @@
 """A region Box Office Mojo does not know is an error, not a second domestic chart.
 
 Mojo answers ?area=ZZ - or ?area=UK, the United Kingdom being GB - with the
-domestic chart (<h1>Domestic 2026 Weekend 44</h1>) and HTTP 200. Stored as
-that region's own chart, it duplicated every domestic film. Such a region
-now fails with a message naming the code.
+domestic chart ("Domestic 2026 Weekend 44") and HTTP 200. Stored as that
+region's own chart, it duplicated every domestic film. Such a region now
+fails with a message naming the code.
+
+Mojo used to print the market in the page heading. Between November and
+December 2026 the heading became "2026 Weekend 50" for every market, and only
+the page title still starts with the market. The 2026W50 pages have the new
+layout, the older ones the old layout; both must be told apart.
 
 tests/fixtures/bom holds verbatim cuts of real Mojo pages: the header, the
 "No data available" text where Mojo printed it, and the chart's first rows.
-unknown_ZZ_2026W44.html is what Mojo returned for ?area=ZZ (?area=UK
+The unknown_ZZ_* pages are what Mojo returned for ?area=ZZ (?area=UK
 returned the same page). Every other page is a real market's chart, and the
 check must leave each of them alone.
 """
@@ -40,6 +45,11 @@ from src.core.region_charts import (
 
 FIXTURES = Path(__file__).parent.parent / "fixtures" / "bom"
 UNKNOWN_PAGE = FIXTURES / "unknown_ZZ_2026W44.html"
+NEW_LAYOUT_UNKNOWN_PAGE = FIXTURES / "unknown_ZZ_2026W50.html"
+UNKNOWN_PAGES = [
+    pytest.param(UNKNOWN_PAGE, 2026, 44, id="market in the heading"),
+    pytest.param(NEW_LAYOUT_UNKNOWN_PAGE, 2026, 50, id="market in the title only"),
+]
 MARKET_PAGES = sorted(
     path for path in FIXTURES.glob("*.html") if not path.name.startswith("unknown_")
 )
@@ -107,8 +117,17 @@ def test_the_fixtures_cover_many_real_markets():
 
 
 class TestShowsDomesticChart:
-    def test_the_page_mojo_returns_for_an_unknown_code_is_domestic(self):
-        assert shows_domestic_chart(UNKNOWN_PAGE.read_text())
+    @pytest.mark.parametrize("path, year, week", UNKNOWN_PAGES)
+    def test_the_page_mojo_returns_for_an_unknown_code_is_domestic(
+        self, path, year, week
+    ):
+        assert shows_domestic_chart(path.read_text())
+
+    def test_the_new_layout_names_no_market_in_its_heading(self):
+        # What broke the check: every market has the same heading.
+        for name in ("unknown_ZZ", "GB", "DE"):
+            page = (FIXTURES / f"{name}_2026W50.html").read_text()
+            assert '<h1 class="mojo-gutter">2026 Weekend 50</h1>' in page
 
     @pytest.mark.parametrize("path", MARKET_PAGES, ids=lambda p: p.name)
     def test_a_real_market_is_not_domestic(self, path):
@@ -121,6 +140,8 @@ class TestShowsDomesticChart:
             "<html><body>Robot check</body></html>",
             "<html><body><h1>Domestic</h1></body></html>",  # not Mojo's heading
             '<html><body><h1 class="mojo-gutter">Indomestic 2026</h1></body></html>',
+            "<html><head><title>Box Office Mojo</title></head></html>",
+            "<html><head><title></title></head></html>",
         ],
     )
     def test_a_page_without_the_domestic_heading_is_not_domestic(self, page):
@@ -145,11 +166,14 @@ class TestFetch:
             assert {movie.region for movie in movies} == {code}
         assert len(chart_urls(client)) == 1
 
-    def test_an_unknown_code_answered_with_the_domestic_chart_fails(self):
-        client = fake_mojo({"ZZ": UNKNOWN_PAGE.read_text()})
+    @pytest.mark.parametrize("path, year, week", UNKNOWN_PAGES)
+    def test_an_unknown_code_answered_with_the_domestic_chart_fails(
+        self, path, year, week
+    ):
+        client = fake_mojo({"ZZ": path.read_text()})
 
         with pytest.raises(BoxOfficeUnknownMarket) as exc_info:
-            fetch(client, 2026, 44, "ZZ")
+            fetch(client, year, week, "ZZ")
 
         assert str(exc_info.value) == (
             "Box Office Mojo has no market 'ZZ': it returned the domestic "
@@ -158,7 +182,7 @@ class TestFetch:
         assert isinstance(exc_info.value, BoxOfficeError)
         assert not isinstance(exc_info.value, BoxOfficeNoData)
         assert chart_urls(client) == [
-            "https://www.boxofficemojo.com/weekend/2026W44/?area=ZZ"
+            f"https://www.boxofficemojo.com/weekend/{year}W{week}/?area=ZZ"
         ]
 
     def test_uk_suggests_gb(self):
@@ -181,10 +205,11 @@ class TestFetch:
         assert len(chart_urls(client)) == 1
         assert _LEARNED_WEEKEND_START == {}
 
-    def test_the_domestic_chart_itself_is_fine(self):
-        client = fake_mojo({"": UNKNOWN_PAGE.read_text()})
+    @pytest.mark.parametrize("path, year, week", UNKNOWN_PAGES)
+    def test_the_domestic_chart_itself_is_fine(self, path, year, week):
+        client = fake_mojo({"": path.read_text()})
 
-        movies = fetch(client, 2026, 44, "")
+        movies = fetch(client, year, week, "")
 
         assert [movie.region for movie in movies] == ["", ""]
 
