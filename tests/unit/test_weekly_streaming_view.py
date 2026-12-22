@@ -549,9 +549,10 @@ class TestSetupText:
         return Source(code="XX", name=name, read=lambda *_: None, **extra)
 
     def test_the_registered_lists_are_named(self):
-        text = streaming_lists_text(SOURCES)
-        assert "Netflix" in text
-        assert all((s.description or s.name) in text for s in SOURCES)
+        assert streaming_lists_text(SOURCES) == (
+            "the Top 10 lists of Netflix, Prime Video and Apple TV, and "
+            "from Nielsen's US list for the other services"
+        )
 
     def test_a_list_of_another_kind_describes_itself(self):
         services = [self.source(name) for name in ("Netflix", "Prime Video")]
