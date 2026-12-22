@@ -968,7 +968,7 @@ select.filter-input {
            for the bucket a counter was rendered from. #}
         <div class="movie-card{% if is_ignored %} ignored{% endif %}" data-movie-id="{{ movie.radarr_id or '' }}" data-tmdb-id="{{ movie.tmdb_id or '' }}" data-bom-imdb-id="{{ movie.bom_imdb_id or '' }}"
              data-stat-bucket="{% if movie.status == 'Downloaded' %}downloaded{% elif movie.status == 'Missing' %}missing{% endif %}">
-            <div class="rank-badge{% if movie.best_rank_region_tag %} with-region{% endif %}">#{{ movie.best_rank }}{% if movie.best_rank_region_tag %} <span class="region-tag">{{ movie.best_rank_region_tag }}</span>{% endif %}</div>
+            <div class="rank-badge{% if movie.best_rank_region_tag %} with-region{% endif %}"{% if movie.only_on_lists %} style="max-width: calc(100% - 115px);" title="{{ movie.best_rank_region_tag }}"{% endif %}>#{{ movie.best_rank }}{% if movie.best_rank_region_tag %} <span class="region-tag"{% if movie.only_on_lists %} style="overflow: hidden; text-overflow: ellipsis; white-space: nowrap;"{% endif %}>{{ movie.best_rank_region_tag }}</span>{% endif %}</div>
             {% if is_ignored %}
             <div class="ignored-badge">Ignored</div>
             {% endif %}
@@ -1023,6 +1023,8 @@ select.filter-input {
                     {% if movie.genres %}<span>{{ movie.genres }}</span>{% endif %}
                     {% if movie.best_weekend_gross %}
                     <span>Best: ${{ "{:,.0f}".format(movie.best_weekend_gross) }}</span>
+                    {% elif movie.best_audience %}
+                    <span>Best: {{ movie.best_audience }}</span>
                     {% endif %}
                     {% if movie.weeks|length > 1 %}
                     <span>{{ movie.weeks|length }} weeks in top 10</span>

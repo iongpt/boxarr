@@ -19,6 +19,7 @@ setup_logging()
 from src.api.app import create_app_with_scheduler  # noqa: E402
 from src.api.auth.cli import auth_reset_command, hash_password_command  # noqa: E402
 from src.core.radarr import RadarrService  # noqa: E402
+from src.core.region_charts import is_streaming  # noqa: E402
 from src.core.scheduler import BoxarrScheduler  # noqa: E402
 from src.utils.config import settings, use_config_file  # noqa: E402
 from src.utils.logger import get_logger  # noqa: E402
@@ -167,8 +168,21 @@ class BoxarrApplication:
             print(f"Total movies: {results['total_count']}")
             print(f"Matched: {results['matched_count']}")
             print(f"Unmatched: {results['unmatched_count']}")
+            # The run's streaming lists by code: none with the setting off.
+            lists = {
+                entry["region"]: entry.get("name") or entry["region"]
+                for entry in results.get("region_status") or []
+                if is_streaming(entry["region"])
+            }
+
+            def place(movie):
+                """A film's rank, naming the streaming list it is from."""
+                name = lists.get(movie["region"])
+                return f"#{movie['rank']}" + (f" ({name})" if name else "")
+
             if results.get("partial"):
-                print("Regions with errors: " + "; ".join(results.get("errors", [])))
+                kind = "Charts" if lists else "Regions"
+                print(f"{kind} with errors: " + "; ".join(results.get("errors", [])))
 
             if results["status_breakdown"]:
                 print("\nStatus Breakdown:")
@@ -179,7 +193,7 @@ class BoxarrApplication:
                 print("\nMatched Movies:")
                 for movie in results["matched_movies"]:
                     print(
-                        f"  #{movie['rank']} {movie['title']} -> {movie['radarr_title']}"
+                        f"  {place(movie)} {movie['title']} -> {movie['radarr_title']}"
                     )
                     print(
                         f"     Status: {movie['status']}, Has File: {movie['has_file']}"
@@ -188,7 +202,7 @@ class BoxarrApplication:
             if results["unmatched_movies"]:
                 print("\nUnmatched Movies:")
                 for movie in results["unmatched_movies"]:
-                    print(f"  #{movie['rank']} {movie['title']}")
+                    print(f"  {place(movie)} {movie['title']}")
 
             print("=" * 50 + "\n")
 

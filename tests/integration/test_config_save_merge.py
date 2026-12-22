@@ -589,6 +589,7 @@ def _full_payload(variant: str) -> dict:
         "boxarr_features_quality_upgrade": a,
         "boxarr_features_box_office_limit": 5 if a else 20,
         "boxarr_features_box_office_region": "NL" if a else "",
+        "boxarr_features_streaming_hits": a,
         "boxarr_features_auto_tag_enabled": a,
         "boxarr_features_auto_tag_text": f"tag{variant}",
         "boxarr_features_auto_add_limit": 3 if a else 7,

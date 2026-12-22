@@ -175,8 +175,15 @@ class WeekBuildResult:
 
     @property
     def region_status(self) -> List[Dict[str, Any]]:
-        """Each region's status entry, as stored in the week's file."""
-        return _region_status(self.fetches)
+        """Each region's status entry, as stored in the week's file.
+
+        A streaming list this run did not ask for is also marked ``unread``:
+        its status is an earlier run's, and no news of this one.
+        """
+        return [
+            {**fetch.to_status(), "unread": True} if fetch.unread else fetch.to_status()
+            for fetch in self.fetches
+        ]
 
     @property
     def errors(self) -> List[str]:

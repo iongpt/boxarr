@@ -27,7 +27,7 @@ SCRIPTS = {
     for p in sorted((WEB / "static" / "js").glob("*.js"))
 }
 LOGIN = TEMPLATES["login.html"]
-APP_JS_VERSION = "13"
+APP_JS_VERSION = "14"
 APP_JS_SRC = re.compile(r"/static/js/app\.js\?v=(\d+)")
 
 

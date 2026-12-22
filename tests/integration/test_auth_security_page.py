@@ -113,7 +113,7 @@ def test_the_banner_shows_on_full_pages_while_unset(pages, url_base, page):
     assert keep["onclick"] == "boxarrKeepOpen(this)"
     assert _text(keep) == "Keep it open"
     assert soup.select("style#authBannerStyle")
-    assert f"{root}/static/js/app.js?v=13" in str(soup)
+    assert f"{root}/static/js/app.js?v=14" in str(soup)
 
 
 @pytest.mark.parametrize("state", ["file-none", "env-none", "env-forms"])

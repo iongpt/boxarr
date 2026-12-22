@@ -5,6 +5,16 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+- **Streaming hits, if you want them**: Boxarr can also list new films from Netflix's own weekly Top 10, next to the box office charts. Tick **Include streaming hits** in Settings, or set `streaming_hits: true` under `boxarr:` → `features:` in `local.yaml` or `BOXARR_FEATURES_STREAMING_HITS=true`. It is off by default, and with it off Boxarr lists, stores and shows what it did before, apart from the new checkbox. It needs a Radarr connection, because Radarr says which film a title on the list is.
+  - Only films released digitally in the last 90 days are listed, and from Netflix only those with at least 10 million views that week. Older films are left out, so places skip.
+  - The weekly page gets a **Streaming** tab. Under **All**, films in cinemas come first, as before, and films only found on a list follow with its name and number ("#1 Netflix", "23.5M views"). A film on both keeps its box office place and says "Also: #5 Netflix".
+  - With auto-add on, these films are added after the box office films, within the same limit and filters. The minimum gross does not apply to them, because a list has no gross.
+  - The Overview shows them after all the films that were in cinemas. The widget and its JSON still show the box office only.
+  - One banner says when a list could not be read, or when Radarr could not look its films up. Films stored by an earlier update stay. After an update, the result counts charts instead of regions ("Updated 1 of 2 charts (Netflix failed)").
+
 ## [2.4.1] - 2026-12-22
 
 ### Fixed

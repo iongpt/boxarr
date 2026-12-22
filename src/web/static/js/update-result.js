@@ -23,6 +23,14 @@
  * outcome in a few words ("Germany failed", "no chart for France"). The
  * error text a region failed with is never shown: it is in the log.
  *
+ * With streaming hits on, the services' own lists follow the regions as
+ * entries that have "listed", the number of places read. The messages then
+ * count charts, not regions. A list marked "unread" was not asked for in this
+ * run - only Netflix has lists of past weeks - so it is neither counted nor
+ * named. A list can also fail because Radarr could not say which films it
+ * names (failed_at "radarr"): the message then says that Radarr did, and names
+ * the lists only when others came through.
+ *
  * Pure functions only: no DOM. The pages read it as window.BoxarrUpdateResult;
  * the unit tests require() it under node (tests/unit/test_update_result_js.py).
  * Keep it ES5-compatible enough to run on old Node versions as well.
@@ -53,11 +61,17 @@
         return typeof entry.name === 'string' && entry.name ? entry.name : regionLabel(entry.region);
     }
 
+    // The entries that say something about this run.
     function statusEntries(regionStatus) {
         if (!Array.isArray(regionStatus)) return [];
         return regionStatus.filter(function (entry) {
-            return entry && typeof entry === 'object' && typeof entry.region === 'string';
+            return entry && typeof entry === 'object' && typeof entry.region === 'string' &&
+                entry.unread !== true;
         });
+    }
+
+    function isList(entry) {
+        return typeof entry.listed === 'number';
     }
 
     function names(entries) {
@@ -68,25 +82,43 @@
         return entries.filter(function (entry) { return FAILED[entry.status] === true; });
     }
 
+    // What failed, e.g. ["France, Netflix failed"]. Empty when nothing did.
+    function failureNotes(entries) {
+        var failed = failedEntries(entries);
+        var own = failed.filter(function (entry) { return entry.failed_at !== 'radarr'; });
+        var notes = [];
+        if (own.length) notes.push(names(own) + ' failed');
+        if (own.length < failed.length) {
+            var atRadarr = failed.filter(function (entry) { return entry.failed_at === 'radarr'; });
+            notes.push('Radarr could not look up ' +
+                (atRadarr.length === entries.filter(isList).length
+                    ? 'the streaming films'
+                    : 'the films from ' + names(atRadarr)));
+        }
+        return notes;
+    }
+
     /*
      * What the regions that did not come through say, in a few words, e.g.
-     * "FR, GB failed; no chart for DE". Empty when every region is ok.
+     * "FR, GB failed; no chart for DE; no new list from Prime Video". Empty
+     * when every region is ok.
      */
     function regionNotes(entries) {
-        var failed = failedEntries(entries);
         var noData = entries.filter(function (entry) { return entry.status === 'no_data'; });
-        var notes = [];
-        if (failed.length) notes.push(names(failed) + ' failed');
-        if (noData.length) notes.push('no chart for ' + names(noData));
+        var regions = noData.filter(function (entry) { return !isList(entry); });
+        var lists = noData.filter(isList);
+        var notes = failureNotes(entries);
+        if (regions.length) notes.push('no chart for ' + names(regions));
+        if (lists.length) notes.push('no new list from ' + names(lists));
         return notes.join('; ');
     }
 
     /*
-     * The regions that failed (errored, or kept their last chart), named and
-     * comma-joined, e.g. "France, Germany". Empty when none failed.
+     * What failed (errored, or kept its last chart) in a run, e.g. "France,
+     * Germany failed". Empty when nothing did.
      */
-    function failedRegionNames(regionStatus) {
-        return names(failedEntries(statusEntries(regionStatus)));
+    function failureNote(regionStatus) {
+        return failureNotes(statusEntries(regionStatus)).join('; ');
     }
 
     function okEntries(entries) {
@@ -94,7 +126,8 @@
     }
 
     /*
-     * Sum up each region's outcome, e.g. "Updated 2 of 3 regions (FR failed)".
+     * Sum up each region's outcome, e.g. "Updated 2 of 3 regions (FR failed)",
+     * or "Updated 4 of 6 charts (...)" when streaming lists were read too.
      * Only a region whose chart came through counts as updated: one that
      * failed, or that had no chart, does not. Empty for a run of one region,
      * whose messages stay as they always were.
@@ -104,7 +137,8 @@
         if (entries.length < 2) return '';
 
         var notes = regionNotes(entries);
-        var text = 'Updated ' + okEntries(entries).length + ' of ' + entries.length + ' regions';
+        var text = 'Updated ' + okEntries(entries).length + ' of ' + entries.length +
+            (entries.some(isList) ? ' charts' : ' regions');
         if (notes) text += ' (' + notes + ')';
         return text;
     }
@@ -194,7 +228,7 @@
         regionLabel: regionLabel,
         regionName: regionName,
         regionSummary: regionSummary,
-        failedRegionNames: failedRegionNames,
+        failureNote: failureNote,
         describe: describe
     };
 });

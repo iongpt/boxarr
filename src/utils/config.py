@@ -337,11 +337,24 @@ def box_office_regions_set_by_env(obj: Any = None) -> bool:
     Returns:
         True when BOXARR_FEATURES_BOX_OFFICE_REGION is set in the environment
     """
+    return _set_by_env("boxarr_features_box_office_region", obj)
+
+
+def streaming_hits_set_by_env(obj: Any = None) -> bool:
+    """Whether "Include streaming hits" comes from the environment.
+
+    As :func:`box_office_regions_set_by_env`, for
+    BOXARR_FEATURES_STREAMING_HITS.
+    """
+    return _set_by_env("boxarr_features_streaming_hits", obj)
+
+
+def _set_by_env(name: str, obj: Any = None) -> bool:
     source = settings if obj is None else obj
     env_set_fields = getattr(source, "_get_env_set_fields", None)
     if not callable(env_set_fields):
         return False
-    return "boxarr_features_box_office_region" in env_set_fields()
+    return name in env_set_fields()
 
 
 def _canonicalize_languages(value: Any) -> Any:

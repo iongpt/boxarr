@@ -1068,7 +1068,7 @@
             </div>
 
             <div class="failed-weeks" id="partialWeeks" style="display: none;">
-                <h4>Updated With Region Errors (<span id="partialCount">0</span>)</h4>
+                <h4>Updated With {% if not streaming_hits %}Region {% endif %}Errors (<span id="partialCount">0</span>)</h4>
                 <ul id="partialList"></ul>
             </div>
 
