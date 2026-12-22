@@ -17,14 +17,14 @@ from ..region_charts import (
     STATUS_OK,
     RegionFetch,
 )
-from . import netflix, prime
+from . import apple, netflix, prime
 from .base import Chart, Entry, Get, Source, digital_release, identify
 from .download import forget, recent_get
 
 logger = get_logger(__name__)
 
 # In the order the page shows them.
-SOURCES: Tuple[Source, ...] = (netflix.SOURCE, prime.SOURCE)
+SOURCES: Tuple[Source, ...] = (netflix.SOURCE, prime.SOURCE, apple.SOURCE)
 
 # Stop asking Radarr after this many failed searches in a row, or in one run:
 # each can take the whole Radarr timeout.
