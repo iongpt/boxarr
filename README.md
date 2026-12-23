@@ -51,7 +51,7 @@ Boxarr adds films from published charts: box office first and, if you turn it on
 ## ✨ Key Features
 
 - **📊 [Weekly Box Office Tracking](https://github.com/iongpt/boxarr/wiki/Box-Office-Tracking)** - Automatically fetches the weekend's top movies from Box Office Mojo, for up to 5 regions at once
-- **📺 [Streaming Hits](#streaming-hits)** - Optionally also lists new films from the weekly charts of Netflix, Prime Video, Apple TV and Nielsen
+- **📺 [Streaming Hits](#streaming-hits)** - From version 2.5.0, optionally also lists new films from the weekly charts of Netflix, Prime Video, Apple TV and Nielsen
 - **🔄 [Radarr Integration](https://github.com/iongpt/boxarr/wiki/Configuration-Guide#radarr-connection)** - Seamlessly checks and adds movies to your library
 - **🗂️ [Genre‑Based Root Folders](https://github.com/iongpt/boxarr/wiki/Genre-Based-Root-Folders)** - Organize movies into folders by genre
 - **⚡ [Auto-Add Movies](https://github.com/iongpt/boxarr/wiki/Configuration-Guide#automation-settings)** - Automatically add trending movies with smart filters
@@ -163,7 +163,7 @@ While `BOXARR_FEATURES_BOX_OFFICE_REGION` is set, it overrides `local.yaml` and 
 
 ### Streaming Hits
 
-A film that goes straight to a streaming service never has a box office chart. Tick **Include streaming hits** in Settings, and Boxarr also lists new films from these charts. It is off by default.
+A film that goes straight to a streaming service never has a box office chart. From version 2.5.0, tick **Include streaming hits** in Settings, and Boxarr also lists new films from these charts. It is off by default.
 
 ```yaml
 environment:
