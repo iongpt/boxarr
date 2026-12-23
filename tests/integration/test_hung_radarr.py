@@ -14,6 +14,7 @@ blocks the loop delays every other request in these tests too.
 """
 
 import asyncio
+import gc
 import importlib
 import json
 import socket
@@ -86,6 +87,17 @@ class HungRadarr:
         with self._lock:
             for client in self._clients:
                 client.close()
+
+
+@pytest.fixture(autouse=True)
+def no_garbage_collection():
+    """Late in a full run, one collection takes a second on a slow machine.
+
+    Inside a timed request it would look like a blocked event loop.
+    """
+    gc.disable()
+    yield
+    gc.enable()
 
 
 @pytest.fixture
