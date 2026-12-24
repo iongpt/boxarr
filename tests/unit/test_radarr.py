@@ -8,6 +8,7 @@ import pytest
 from src.core.exceptions import (
     RadarrAuthenticationError,
     RadarrConnectionError,
+    RadarrError,
     RadarrNotFoundError,
 )
 from src.core.models import MovieStatus
@@ -299,3 +300,70 @@ class TestRadarrMovieOperations:
             assert len(folders) == 2
             assert folders[0]["path"] == "/movies"
             assert folders[1]["path"] == "/movies2"
+
+
+class TestRadarrTransientRetries:
+    """Test retry behaviour for transient upstream HTTP errors on Radarr GETs."""
+
+    @patch("src.core.radarr.time.sleep")
+    def test_get_transient_503_then_success(self, mock_sleep):
+        """Transient 503 on a GET lookup should be retried and succeed."""
+        unavailable = Mock()
+        unavailable.status_code = 503
+
+        success = Mock()
+        success.status_code = 200
+        success.json.return_value = [{"title": "Dune", "tmdbId": 438631}]
+
+        with patch("httpx.Client.request") as mock_request:
+            mock_request.side_effect = [unavailable, success]
+            service = RadarrService(url="http://localhost:7878", api_key="test_key")
+
+            results = service.search_movie_tmdb("Dune")
+
+            assert len(results) == 1
+            assert results[0]["tmdbId"] == 438631
+            assert mock_request.call_count == 2
+            mock_sleep.assert_called_once_with(2)
+
+    @patch("src.core.radarr.time.sleep")
+    def test_get_consecutive_503_raises_radarr_error(self, mock_sleep):
+        """Persistent 503 responses on GET should exhaust retries and raise RadarrError."""
+        unavailable = Mock()
+        unavailable.status_code = 503
+        unavailable.json.return_value = {
+            "message": "Unable to communicate with RadarrAPI"
+        }
+        unavailable.raise_for_status.side_effect = httpx.HTTPStatusError(
+            "503 Service Unavailable", request=Mock(), response=unavailable
+        )
+
+        with patch("httpx.Client.request") as mock_request:
+            mock_request.return_value = unavailable
+            service = RadarrService(url="http://localhost:7878", api_key="test_key")
+
+            with pytest.raises(RadarrError):
+                service.search_movie_tmdb("Dune")
+
+            assert mock_request.call_count == 3
+            assert [c.args[0] for c in mock_sleep.call_args_list] == [2, 4]
+
+    @patch("src.core.radarr.time.sleep")
+    def test_post_503_is_not_retried(self, mock_sleep):
+        """Non-idempotent POST requests should not be retried on 503."""
+        unavailable = Mock()
+        unavailable.status_code = 503
+        unavailable.json.return_value = {"message": "Service Unavailable"}
+        unavailable.raise_for_status.side_effect = httpx.HTTPStatusError(
+            "503 Service Unavailable", request=Mock(), response=unavailable
+        )
+
+        with patch("httpx.Client.request") as mock_request:
+            mock_request.return_value = unavailable
+            service = RadarrService(url="http://localhost:7878", api_key="test_key")
+
+            result = service.trigger_movie_search(123)
+
+            assert result is False
+            assert mock_request.call_count == 1
+            mock_sleep.assert_not_called()
